@@ -270,3 +270,17 @@ func TestSerializeEdited_TriggerAddedWhenOnlyTriggerLineIsTriggerall_NumberedTri
 		t.Errorf("got:\n%q\nwant:\n%q", got, want)
 	}
 }
+
+// Real headers carry free text after the number (Ikemen GO ignores it,
+// compiler.go:7759-7792 at 54d4148a): a save keeps it as written.
+func TestSerializeEdited_HeaderTextAfterTheNumber_IsKeptUnchangedAndOnRenumber(t *testing.T) {
+	src := "[StateDef 620 - Air Akimbo Blaze]\ntype = A\n\n[State 620, 1]\ntype = Null\ntrigger1 = 1\n"
+	if got := editSerialize(t, src, func(*Document) {}); got != src {
+		t.Errorf("unchanged save:\n%q\nwant:\n%q", got, src)
+	}
+	got := editSerialize(t, src, func(d *Document) { d.StateDefs[0].Number = 621 })
+	want := strings.Replace(src, "[StateDef 620 - Air Akimbo Blaze]", "[StateDef 621 - Air Akimbo Blaze]", 1)
+	if got != want {
+		t.Errorf("renumbered save:\n%q\nwant:\n%q", got, want)
+	}
+}
