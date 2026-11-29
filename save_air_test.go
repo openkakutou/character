@@ -1,6 +1,7 @@
 package character
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -79,15 +80,20 @@ func TestSerializeAir_EmptyOriginal_SerializesFreshForNewAnimations(t *testing.T
 	}
 }
 
-func TestSerializeAir_MalformedOriginal_ReturnsDescriptiveError(t *testing.T) {
-	malformed := []byte("[Begin Action abc]\n0,0, 0,0, 5\n")
-
-	_, err := SerializeAir(malformed, nil)
-	if err == nil {
-		t.Fatalf("expected an error for a malformed original .air, got nil")
+func TestSerializeAir_OriginalWithVeryLongLine_KeepsItByteExact(t *testing.T) {
+	original := append([]byte("[Begin Action 0]\n; "), bytes.Repeat([]byte("x"), 70000)...)
+	original = append(original, []byte("\n0,0, 0,0, 5\n")...)
+	doc, err := air.ParseDocument(bytes.NewReader(original))
+	if err != nil {
+		t.Fatalf("ParseDocument: %v", err)
 	}
-	if !strings.Contains(err.Error(), "air:") {
-		t.Fatalf("expected error to mention the air package's own diagnostic, got: %v", err)
+
+	out, err := SerializeAir(original, doc.Animations)
+	if err != nil {
+		t.Fatalf("a line over 64 KiB must not fail the save, got: %v", err)
+	}
+	if !bytes.Equal(out, original) {
+		t.Errorf("unmodified save must be byte exact")
 	}
 }
 

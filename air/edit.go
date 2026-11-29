@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -78,7 +77,8 @@ func indexSource(source []byte) []actionSpan {
 	for i := 0; i < len(lines); i++ {
 		s := stripComment(lineContent(lines[i]))
 		if strings.HasPrefix(s, "[") {
-			headers = append(headers, header{i, actionHeaderPattern.MatchString(s)})
+			_, isHeader := parseActionHeader(s)
+			headers = append(headers, header{i, isHeader})
 			continue
 		}
 		if _, count, ok := parseClsnDeclarationHeader(s); ok {
@@ -176,9 +176,6 @@ type textEdit struct {
 	start, end int
 	text       string
 }
-
-// headerNumberPattern captures the action number of a header line.
-var headerNumberPattern = regexp.MustCompile(`(?i)^\[\s*begin\s+action\s+(-?\d+)`)
 
 // SerializeEdited writes the source the Document was parsed from to w with
 // animations applied as an edit, rewriting only what changed so untouched
@@ -432,10 +429,10 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 
 	if old.Number != nu.Number {
 		hl := v.lines[sp.header]
-		trimmed := strings.TrimLeft(hl, " \t")
-		if loc := headerNumberPattern.FindStringSubmatchIndex(trimmed); loc != nil {
-			shift := v.off(sp.header) + len(hl) - len(trimmed)
-			edits = append(edits, textEdit{shift + loc[2], shift + loc[3], fmt.Sprint(nu.Number)})
+		content := stripComment(lineContent(hl))
+		if start, end, ok := actionNumberSpan(content); ok {
+			shift := v.off(sp.header) + strings.Index(hl, content)
+			edits = append(edits, textEdit{shift + start, shift + end, fmt.Sprint(nu.Number)})
 		}
 	}
 

@@ -294,12 +294,17 @@ func TestLoadBytes_MalformedDefBytes_ReturnsError(t *testing.T) {
 	}
 }
 
-func TestLoadBytes_MalformedAirBytes_ReturnsError(t *testing.T) {
+func TestLoadBytes_AirWithVeryLongCommentLine_LoadsAnimations(t *testing.T) {
 	defBytes, _, sffBytes, cnsBytes := fixtureCharacterBytes(t)
+	airBytes := append([]byte("[Begin Action 0]\n; "), bytes.Repeat([]byte("x"), 70000)...)
+	airBytes = append(airBytes, []byte("\n0,0, 0,0, 5\n")...)
 
-	_, err := LoadBytes(defBytes, []byte("[Begin Action abc]\n0,0, 0,0, 5\n"), sffBytes, cnsBytes, nil, nil, nil, nil)
-	if err == nil {
-		t.Fatal("expected an error for malformed .air bytes, got nil")
+	c, err := LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("a line over 64 KiB must load, got: %v", err)
+	}
+	if len(c.Animations) != 1 || len(c.Animations[0].Frames) != 1 {
+		t.Errorf("expected 1 animation with 1 frame, got %+v", c.Animations)
 	}
 }
 

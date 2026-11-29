@@ -1,7 +1,9 @@
 package air
 
 import (
+	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -301,18 +303,6 @@ func TestParse_CommentOnlyFile_ReturnsEmptyResultWithoutError(t *testing.T) {
 	}
 }
 
-func TestParse_MalformedActionHeaderAsFirstLine_ReturnsErrorNamingLine(t *testing.T) {
-	src := "[Begin Action]\n0,0, 0,0, 1\n"
-
-	_, err := Parse(strings.NewReader(src))
-	if err == nil {
-		t.Fatal("expected an error for a malformed action header, got nil")
-	}
-	if !strings.Contains(err.Error(), "line 1") {
-		t.Errorf("expected the error to name line 1, got: %v", err)
-	}
-}
-
 func TestParse_EmbeddedStatedefBlock_IsToleratedAndSurroundingActionsAreParsed(t *testing.T) {
 	// Mirrors a real-world .air file (One Piece "Luffy") that carries a
 	// "[Statedef N]" block with its own "[State ...]" sub-blocks embedded
@@ -368,15 +358,120 @@ func TestParse_EmbeddedStatedefBlock_IsToleratedAndSurroundingActionsAreParsed(t
 	}
 }
 
-func TestParse_MalformedActionHeaderMidFile_ReturnsErrorNamingLine(t *testing.T) {
-	src := "[Begin Action 0]\n0,0, 0,0, 1\n[Begin Foo]\n"
-
-	_, err := Parse(strings.NewReader(src))
-	if err == nil {
-		t.Fatal("expected an error for a malformed action header, got nil")
+// actionNumbers returns the action numbers of animations, in order.
+func actionNumbers(animations []Animation) []int {
+	numbers := []int{}
+	for _, a := range animations {
+		numbers = append(numbers, a.Number)
 	}
-	if !strings.Contains(err.Error(), "line 3") {
-		t.Errorf("expected the error to name line 3, got: %v", err)
+	return numbers
+}
+
+func TestParse_MalformedActionHeaderAsFirstLine_IsSkippedWithItsFrames(t *testing.T) {
+	src := "[Begin Action]\n0,0, 0,0, 1\n[Begin Action 4]\n1,0, 0,0, 2\n"
+
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if got := actionNumbers(animations); !slices.Equal(got, []int{4}) {
+		t.Fatalf("expected only action 4, got %v", got)
+	}
+	if len(animations[0].Frames) != 1 || animations[0].Frames[0].Group != 1 {
+		t.Errorf("unexpected frames for action 4: %+v", animations[0].Frames)
+	}
+}
+
+func TestParse_RealGokuBrokenHeaderLineMidFile_IsSkippedAndNextActionParses(t *testing.T) {
+	// Songoku_US.air line 42900 of the real corpus, CRLF endings. Ikemen GO
+	// loads the file: the line is no header, so it ends action 0 and the
+	// frames after it belong to no action.
+	src := "[Begin Action 0]\r\n0,0, 0,0, 1\r\n" +
+		"[Begin   Clsn1[0] = -652, -692, 623, 335\r\n" +
+		"9,9, 0,0, 7\r\n" +
+		"[Begin Action 1]\r\n2,0, 0,0, 3\r\n"
+
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if got := actionNumbers(animations); !slices.Equal(got, []int{0, 1}) {
+		t.Fatalf("expected actions [0 1], got %v", got)
+	}
+	if len(animations[0].Frames) != 1 || animations[0].Frames[0].Group != 0 {
+		t.Errorf("action 0 must keep only its frame before the broken line, got %+v", animations[0].Frames)
+	}
+	if len(animations[1].Frames) != 1 || animations[1].Frames[0].Group != 2 {
+		t.Errorf("unexpected frames for action 1: %+v", animations[1].Frames)
+	}
+}
+
+func TestParse_ActionHeaderForms_FollowIkemenSectionRules(t *testing.T) {
+	cases := []struct {
+		name   string
+		header string
+		want   []int // action numbers parsed from header + one frame
+	}{
+		{"non-numeric number reads as 0", "[Begin Action abc]", []int{0}},
+		{"number followed by words reads leading digits", "[Begin Action 12 Up]", []int{12}},
+		{"negative number", "[Begin Action -3]", []int{-3}},
+		{"trailing comment after the bracket", "[Begin Action 7] ; comment", []int{7}},
+		{"mixed case keywords", "[BEGIN action 8]", []int{8}},
+		{"text after the closing bracket is not a header", "[Begin Action 5] trailing", nil},
+		{"space after the opening bracket is not a header", "[ Begin Action 5]", nil},
+		{"double space between Begin and Action is not a header", "[Begin  Action 5]", nil},
+		{"double space between Action and number is a header", "[Begin Action  5]", []int{5}},
+		{"missing Action keyword is not a header", "[Begin Foo]", nil},
+		{"bare Begin is not a header", "[Begin]", nil},
+		{"Begin without a number after Action", "[Begin Action]", nil},
+		{"unclosed bracket is not a header", "[Begin Action 5", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := c.header + "\n0,0, 0,0, 1\n"
+			animations, err := Parse(strings.NewReader(src))
+			if err != nil {
+				t.Fatalf("expected no error, got: %v", err)
+			}
+			got := actionNumbers(animations)
+			want := c.want
+			if want == nil {
+				want = []int{}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("header %q: expected actions %v, got %v", c.header, want, got)
+			}
+		})
+	}
+}
+
+func TestParseDocument_BrokenAndOddHeaders_RoundTripByteExact(t *testing.T) {
+	src := "[Begin Action 0]\r\n0,0, 0,0, 1\r\n" +
+		"[Begin   Clsn1[0] = -652, -692, 623, 335\r\n" +
+		"9,9, 0,0, 7\r\n" +
+		"; note\r\n[Begin Action 5] trailing\r\n" +
+		"[Begin Action abc] ; zero\r\n1,0, 0,0, 2\r\n"
+
+	doc, err := ParseDocument(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("ParseDocument: %v", err)
+	}
+	if got := actionNumbers(doc.Animations); !slices.Equal(got, []int{0, 0}) {
+		t.Errorf("expected actions [0 0], got %v", got)
+	}
+	var buf bytes.Buffer
+	if err := doc.Serialize(&buf); err != nil {
+		t.Fatalf("Serialize: %v", err)
+	}
+	if buf.String() != src {
+		t.Errorf("Serialize not byte exact:\ngot  %q\nwant %q", buf.String(), src)
+	}
+	buf.Reset()
+	if err := doc.SerializeEdited(&buf, doc.Animations); err != nil {
+		t.Fatalf("SerializeEdited: %v", err)
+	}
+	if buf.String() != src {
+		t.Errorf("SerializeEdited not byte exact:\ngot  %q\nwant %q", buf.String(), src)
 	}
 }
 

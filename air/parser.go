@@ -1,13 +1,13 @@
 package air
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // stripComment removes a ".air" comment from line — everything from the
@@ -21,19 +21,60 @@ func stripComment(line string) string {
 	return strings.TrimSpace(line)
 }
 
-// actionHeaderPattern matches a "[Begin Action N]" line and captures the
-// action number.
-var actionHeaderPattern = regexp.MustCompile(`(?i)^\[\s*begin\s+action\s+(-?\d+)[^\]]*\]`)
+// parseActionHeader reports whether line (comment-stripped and trimmed) is a
+// "[Begin Action N]" header and returns its action number. It follows
+// Ikemen GO's readAction (src/anim.go:568-592) and SectionName
+// (src/common.go:862-881) exactly: the line ends with ']'; the text
+// between '[' and the first ']' splits at its first space into a name that
+// must be "begin" (case-insensitive) and a rest that must hold a space
+// after "action"; the number is read with Atoi (src/common.go:191), which
+// takes the leading digits and gives 0 when there are none, so
+// "[Begin Action abc]" is action 0. Any other line, e.g. "[Begin  Action 5]"
+// or "[Begin Action 5] x", is not a header.
+func parseActionHeader(line string) (int, bool) {
+	start, end, ok := actionNumberSpan(line)
+	if !ok {
+		return 0, false
+	}
+	n, err := parseLeadingInt(line[start:end])
+	if err != nil {
+		return 0, true
+	}
+	return n, true
+}
 
-// actionHeaderAttemptPattern recognizes any bracket line that starts with
-// the "begin" keyword, whether or not it goes on to match
-// actionHeaderPattern — used to tell a malformed "[Begin Action N]" header
-// apart from a genuinely unrelated bracket section (e.g. an embedded
-// "[Statedef N]"/"[State N]" block, item 055). The keyword must be
-// immediately followed by whitespace, "]", or end of line so a bare
-// "[Begin" with nothing else on the line is still recognized as an attempt,
-// mirroring cns.Parse's statedefAttemptPattern/stateAttemptPattern.
-var actionHeaderAttemptPattern = regexp.MustCompile(`(?i)^\[\s*begin(\s|\]|$)`)
+// actionNumberSpan applies the header rule of parseActionHeader to line and
+// returns the byte range line[start:end] holding the text Atoi reads as the
+// action number: optional sign and leading digits, after any blanks. The
+// range is empty, positioned where the number would begin, when Atoi finds
+// no digits (the action is then 0).
+func actionNumberSpan(line string) (start, end int, ok bool) {
+	if !strings.HasPrefix(line, "[") || !strings.HasSuffix(line, "]") {
+		return 0, 0, false
+	}
+	closeIdx := strings.Index(line, "]")
+	section := line[1:closeIdx]
+	name, rest, found := strings.Cut(section, " ")
+	if !found || !strings.EqualFold(name, "begin") {
+		return 0, 0, false
+	}
+	keyword, number, found := strings.Cut(rest, " ")
+	if !found || !strings.EqualFold(keyword, "action") {
+		return 0, 0, false
+	}
+	start = closeIdx - len(number)
+	for start < closeIdx && unicode.IsSpace(rune(line[start])) {
+		start++
+	}
+	end = start
+	if end < closeIdx && (line[end] == '-' || line[end] == '+') {
+		end++
+	}
+	for end < closeIdx && line[end] >= '0' && line[end] <= '9' {
+		end++
+	}
+	return start, end, true
+}
 
 // Parse reads MUGEN/Ikemen GO .air animation text from r and returns the
 // Animations it describes, in file order.
@@ -48,20 +89,13 @@ var actionHeaderAttemptPattern = regexp.MustCompile(`(?i)^\[\s*begin(\s|\]|$)`)
 // An empty input returns an empty, non-nil-error result rather than an
 // error. A frame line's group or image field may be -1, the ".air"
 // convention for "no sprite shown on this frame" (see Frame.IsBlank).
-// A bracket line that isn't even an attempt at "[Begin Action N]" — e.g. a
-// "[Statedef N]"/"[State N]" block some real-world .air files carry
-// embedded alongside their animation data — is skipped, along with the
-// content lines that follow it, rather than erroring (item 055), the same
-// tolerance cns.Parse already applies to sections outside its own scope.
-// Malformed input — a bracket line that looks like an attempted "[Begin
-// Action N]" header yet fails to parse (missing or non-numeric action
-// number), a frame line with missing or non-numeric fields, or a
-// group/image index more negative than the -1 sentinel — still returns a
-// descriptive error naming the offending line rather than panicking or
-// silently producing incorrect data, as does a reader that fails outright.
+// A bracket line that is not an exact "[Begin Action N]" header (see
+// parseActionHeader) never fails the parse: it and the lines after it, up
+// to the next header, belong to no action and are skipped, as Ikemen GO
+// does (items 055, 075) — e.g. an embedded "[Statedef N]"/"[State N]" block.
+// A line too long for a fixed buffer is read like any other. Only a reader
+// that fails outright makes Parse return an error.
 func Parse(r io.Reader) ([]Animation, error) {
-	scanner := bufio.NewScanner(r)
-
 	var animations []Animation
 	var current *Animation
 
@@ -73,12 +107,16 @@ func Parse(r io.Reader) ([]Animation, error) {
 	// very next frame line, then are consumed.
 	var pendingClsn1, pendingClsn2 []ClsnBox
 
-	var lines []string
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
-	if err := scanner.Err(); err != nil {
+	// The whole input is split like indexSource does, with no line length
+	// limit: Ikemen GO splits the file text on newlines (SplitAndTrim,
+	// src/common.go:799), so a very long line is read, not rejected.
+	source, err := io.ReadAll(r)
+	if err != nil {
 		return nil, fmt.Errorf("air: reading: %w", err)
+	}
+	lines := splitLines(source)
+	for i := range lines {
+		lines[i] = lineContent(lines[i])
 	}
 
 	// copyOf records each "Copy Action N" action (index in animations)
@@ -87,7 +125,6 @@ func Parse(r io.Reader) ([]Animation, error) {
 	copying := false
 
 	for i := 0; i < len(lines); i++ {
-		lineNumber := i + 1
 		line := stripComment(lines[i])
 
 		if line == "" {
@@ -109,27 +146,20 @@ func Parse(r io.Reader) ([]Animation, error) {
 		}
 
 		if strings.HasPrefix(line, "[") {
-			m := actionHeaderPattern.FindStringSubmatch(line)
-			if m == nil {
-				if actionHeaderAttemptPattern.MatchString(line) {
-					return nil, fmt.Errorf("air: line %d: malformed action header %q", lineNumber, line)
-				}
-				// A bracket line that isn't even an attempt at "[Begin
-				// Action N]" is genuinely unrelated content — e.g. a
-				// "[Statedef N]"/"[State N]" block some real-world .air
-				// files carry embedded alongside their animation data
-				// (item 055). It's skipped, along with whatever content
-				// lines follow it, until the next recognized action
-				// header, the same tolerance cns.Parse already applies to
-				// sections outside its own scope.
+			number, isHeader := parseActionHeader(line)
+			if !isHeader {
+				// Ikemen GO ends the current action at any line starting
+				// with '[' (src/anim.go:352) and only an exact "[Begin
+				// Action N]" starts a new one (readAction), so any other
+				// bracket line is not an error: it and the lines after it
+				// belong to no action until the next header. This covers a
+				// malformed header (item 075) as well as the embedded
+				// "[Statedef N]"/"[State N]" blocks some real-world .air
+				// files carry (item 055).
 				current = nil
 				defaultClsn1, defaultClsn2 = nil, nil
 				pendingClsn1, pendingClsn2 = nil, nil
 				continue
-			}
-			number, err := strconv.Atoi(m[1])
-			if err != nil {
-				return nil, fmt.Errorf("air: line %d: invalid action number %q: %w", lineNumber, m[1], err)
 			}
 			animations = append(animations, Animation{Number: number})
 			current = &animations[len(animations)-1]

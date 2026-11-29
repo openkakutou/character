@@ -292,13 +292,15 @@ Covers:
 
 ### Error handling
 
-`Parse` returns a descriptive error identifying the offending line number,
-rather than panicking or silently producing incorrect data, when:
-- an underlying `[Begin Action N]` header is malformed (missing or
-  non-numeric action number, or any other unrecognized `[...]` line)
-- a frame line has fewer than the required fields, or a
-  missing/non-numeric group, image, X, Y, or time value
-- the underlying reader itself fails
+`Parse` reads every action the way Ikemen GO does, which never fails a
+whole `.air` file on its content (it only logs a warning):
+- a bracket line that is not an exact `[Begin Action N]` header (ending
+  with `]`, its number read with Ikemen GO's `Atoi`, 0 without digits)
+  ends the current action; it and the lines after it, up to the next
+  header, are skipped (items 055, 075)
+- a frame line Ikemen GO cannot read is skipped
+
+The only error `Parse` returns is a failure of the underlying reader.
 
 A frame line's group or image field may hold any negative value — the
 `.air` convention (e.g. `-1,-1`, but real files also use `-1,-2`, `-1,-3`,

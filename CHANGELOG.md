@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Animation files Ikemen GO loads no longer fail to load on a broken `[Begin ...]` line (found in a real Dragon Ball character): an action header is read exactly as Ikemen GO reads it, any other bracket line ends the action and is skipped, a header without digits is action 0, very long lines are read, and renumbering such an action is saved.
+
 ## [0.23.1] - 2026-11-21
 
 ### Fixed

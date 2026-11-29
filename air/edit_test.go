@@ -422,3 +422,38 @@ func TestSerializeEditedFrameInsertedAboveLoopMarkerBeforeClsnDefaultKeepsItsBox
 		t.Errorf("reparse of %q = %+v, %v; want 2 frames with Clsn2 {1,2,3,4} and LoopStart 1", got, reparsed, err)
 	}
 }
+
+func TestSerializeEdited_RenumberingOddHeaders_RewritesTheNumberText(t *testing.T) {
+	cases := []struct{ name, header, want string }{
+		{"non-numeric number", "[Begin Action abc]", "[Begin Action 9abc]"},
+		{"empty number", "[Begin Action ]", "[Begin Action 9]"},
+		{"plus-signed number", "[Begin Action +5]", "[Begin Action 9]"},
+		{"number followed by words", "[Begin Action 12 Up]", "[Begin Action 9 Up]"},
+		{"trailing comment kept", "[Begin Action 7] ; c", "[Begin Action 9] ; c"},
+		{"indented header", "  [Begin Action 7]", "  [Begin Action 9]"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := c.header + "\n0,0, 0,0, 5\n"
+			got := editedOutput(t, src, func(a []Animation) []Animation {
+				a[0].Number = 9
+				return a
+			})
+			if want := c.want + "\n0,0, 0,0, 5\n"; got != want {
+				t.Errorf("got %q\nwant %q", got, want)
+			}
+		})
+	}
+}
+
+func TestParse_VeryLongLine_IsReadNotRejected(t *testing.T) {
+	src := "[Begin Action 0]\n; " + strings.Repeat("x", 70000) + "\n0,0, 0,0, 5\n"
+
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("expected no error for a line over 64 KiB, got: %v", err)
+	}
+	if len(animations) != 1 || len(animations[0].Frames) != 1 {
+		t.Errorf("expected 1 animation with 1 frame, got %+v", animations)
+	}
+}
