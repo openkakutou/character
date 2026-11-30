@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 ---
 # Expose every state file in `Load`
 
@@ -9,9 +9,11 @@ status: todo
 🔒 MUST: MUGEN 1.0/1.1 and Ikemen GO compatibility, verified against Ikemen GO (roadmap decision `038`).
 
 ## Acceptance Criteria
-- [ ] `Character` exposes the merged states with their source file
-- [ ] Duplicate and order rules match Ikemen GO, cited
-- [ ] `stcommon` falls back to a caller-given folder
+- [x] `Character` exposes the merged states with their source file
+- [x] Duplicate and order rules match Ikemen GO, cited
+- [x] `stcommon` falls back to a caller-given folder
 
 ## Notes
 Found by the conformance harness (item 030, `docs/conformance.md`, 2026-11-17).
+
+Done 2026-11-30: `Character.States` / `StateErrors`, `Load(path, searchDirs...)`, `LoadFS(fsys, name, searchDirs...)`, `LoadBytes` `stateFiles` (decision 035, which supersedes decision 032 on three points). Checked on the ikemen-quick-versus corpus with Ikemen GO's `data/` as search folder: 611 of 717 characters load (the same as before this change), every one with its merged table; 12 state files reported, all genuinely absent.
