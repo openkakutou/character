@@ -476,8 +476,8 @@ func (ix *textIndex) apply(p *editPlan) []byte {
 // editStates applies states to source through cns.EditSource, handling the
 // implicit [Statedef -1] header.
 func editStates(source []byte, states []cns.StateDef) ([]byte, error) {
-	withHeader := ensureImplicitStatedef(source)
-	if bytes.Equal(withHeader, source) {
+	withHeader, injected := ensureImplicitStatedef(source)
+	if !injected {
 		var buf bytes.Buffer
 		if err := cns.EditSource(&buf, source, states); err != nil {
 			return nil, fmt.Errorf("cmd: editing linked state: %w", err)

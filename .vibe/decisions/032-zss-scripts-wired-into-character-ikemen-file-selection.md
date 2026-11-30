@@ -1,6 +1,6 @@
 ---
 date: 2026-11-07
-status: accepted
+status: superseded by 035 (stcommon and state file selection)
 ---
 # .zss scripts are wired into Character following Ikemen GO's file selection
 **Context:** Backlog item 060. The `zss` package parses and round-trips `.zss`, but `Character` did not load or expose it, and `def.Parse` dropped `stcommon`.

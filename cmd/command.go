@@ -43,6 +43,14 @@ type CommandFile struct {
 	// "[State ...]" controllers) that react to a recognized command, parsed
 	// via the cns package — see the package doc comment.
 	States []cns.StateDef `json:"states"`
+	// RealStates is States without the state Parse synthesized: the stray
+	// "[State ...]" controllers before the first real "[Statedef " header
+	// sit under a synthesized "[Statedef -1]" in States (decision 026), but
+	// Ikemen GO skips every line before that header (compiler.go:7235-7238,
+	// commit 54d4148a), so only the states from it on are compiled there.
+	// Equal to States when no header was synthesized. Not part of the wire
+	// contract.
+	RealStates []cns.StateDef `json:"-"`
 }
 
 // CommandDefaults is a .cmd file's "[Defaults]" section: the

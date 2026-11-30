@@ -84,11 +84,19 @@ func Parse(r io.Reader) (CommandFile, error) {
 		return CommandFile{}, err
 	}
 
-	states, err := cns.Parse(bytes.NewReader(ensureImplicitStatedef(source)))
+	withHeader, injected := ensureImplicitStatedef(source)
+	states, err := cns.Parse(bytes.NewReader(withHeader))
 	if err != nil {
 		return CommandFile{}, fmt.Errorf("cmd: parsing linked state: %w", err)
 	}
 	file.States = states
+	file.RealStates = states
+	if injected {
+		file.RealStates, err = parseRealStates(source)
+		if err != nil {
+			return CommandFile{}, err
+		}
+	}
 
 	return file, nil
 }
@@ -102,8 +110,9 @@ func Parse(r io.Reader) (CommandFile, error) {
 // bare .cns file always requires an explicit Statedef header before its
 // State controllers), so this compensates before delegating to it. A file
 // that already declares "[Statedef ...]" anywhere before its first
-// "[State ...]" header is returned unmodified.
-func ensureImplicitStatedef(source []byte) []byte {
+// "[State ...]" header is returned unmodified. It reports whether it
+// injected the header.
+func ensureImplicitStatedef(source []byte) ([]byte, bool) {
 	scanner := bufio.NewScanner(bytes.NewReader(source))
 
 	injectBeforeLine := 0
@@ -115,7 +124,7 @@ func ensureImplicitStatedef(source []byte) []byte {
 			continue
 		}
 		if statedefHeaderAttemptPattern.MatchString(line) {
-			return source
+			return source, false
 		}
 		if stateHeaderAttemptPattern.MatchString(line) {
 			injectBeforeLine = lineNumber
@@ -124,7 +133,7 @@ func ensureImplicitStatedef(source []byte) []byte {
 	}
 
 	if injectBeforeLine == 0 {
-		return source
+		return source, false
 	}
 
 	lines := strings.SplitAfter(string(source), "\n")
@@ -135,7 +144,27 @@ func ensureImplicitStatedef(source []byte) []byte {
 		}
 		out.WriteString(l)
 	}
-	return []byte(out.String())
+	return []byte(out.String()), true
+}
+
+// parseRealStates parses the states a .cmd declares from its first real
+// "[Statedef " header on: Ikemen GO skips every line before it
+// (compiler.go:7235-7238, commit 54d4148a), so the stray "[State ...]"
+// controllers ensureImplicitStatedef put under a synthesized -1 are left out.
+// A source with no real header yields nil.
+func parseRealStates(source []byte) ([]cns.StateDef, error) {
+	lines := strings.SplitAfter(string(source), "\n")
+	for i, l := range lines {
+		if !statedefHeaderAttemptPattern.MatchString(stripComment(l)) {
+			continue
+		}
+		states, err := cns.Parse(strings.NewReader(strings.Join(lines[i:], "")))
+		if err != nil {
+			return nil, fmt.Errorf("cmd: parsing linked state: %w", err)
+		}
+		return states, nil
+	}
+	return nil, nil
 }
 
 // parseSections reads the "[Remap]"/"[Defaults]"/"[Command]" sections of a

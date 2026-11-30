@@ -23,6 +23,8 @@ type Character struct {
     Sprites       []sff.SpriteGroup
     StateDefs     []cns.StateDef
     Scripts       []ScriptFile
+    States        []State      // merged state table, see "Merged state table" below
+    StateErrors   []StateError // state files that could not be used; omitted in JSON when empty
     Sounds        []SoundGroup
     Commands      cmd.CommandFile
     CommandError  string // non-empty if the .cmd could not be read; omitted in JSON otherwise
@@ -32,6 +34,22 @@ type ScriptFile struct {
     File   string     // name the script was loaded under
     Script zss.Script // empty when Error is set
     Error  string     // non-empty if the .zss could not be read or parsed; omitted in JSON otherwise
+}
+
+type State struct {
+    Number int
+    Parts  []StatePart // one per defining file, in merge order
+}
+
+type StatePart struct {
+    File string        // file the part comes from
+    CNS  *cns.StateDef // set for a .cns state file or the .cmd file
+    ZSS  *zss.Block    // set for a Statedef block of a .zss script
+}
+
+type StateError struct {
+    File  string
+    Error string
 }
 
 type Sound struct {
@@ -51,8 +69,9 @@ type SoundGroup struct {
 
 func (c *Character) ResolveSprite(frame air.Frame) (sff.Sprite, error)
 
-func Load(path string) (*Character, error)
-func LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte, zssFiles, movelistFiles map[string][]byte) (*Character, error)
+func Load(path string, searchDirs ...string) (*Character, error)
+func LoadFS(fsys fs.FS, name string, searchDirs ...string) (*Character, error)
+func LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte, stateFiles, movelistFiles map[string][]byte) (*Character, error)
 ```
 
 `Character` is the assembled unit a library consumer (editor, engine) works
@@ -114,6 +133,13 @@ descriptive error if one is actually encountered. See
 [`.vibe/decisions/019-wasm-entrypoint-byte-buffer-loading-and-json-contract.md`](../.vibe/decisions/019-wasm-entrypoint-byte-buffer-loading-and-json-contract.md)
 and decision 029 above.
 
+`LoadFS` does what `Load` does for a `.def` stored in an `io/fs` file system
+(an in-memory map, an embedded folder): referenced files are resolved
+relative to the `.def`'s directory, Windows backslashes and mismatched
+letter case are accepted, and a reference that leaves the root of `fsys`
+(a leading `..`) is reported as a missing file. Its `searchDirs` are
+slash-separated folders inside `fsys`.
+
 ### Loading `.zss` state scripts
 
 `Load` and `LoadBytes` also load the `.zss` state scripts the `.def`
@@ -123,30 +149,65 @@ this order: `st` first, then `stN` by number, then `stcommon`.
 
 - An entry whose extension is `.zss` (case-insensitive, exact; `.zssx` does
   not count) is loaded.
-- Any other entry is only tested for existence. If it is not found,
-  `<entry>.zss` is tried and loaded when present (`ScriptFile.File` is then
-  `<entry>.zss`); otherwise the entry is skipped silently (for example the
-  engine's `common1.cns`).
-- `.cns` and `.zss` state files may be mixed. `.cns` state files other than
-  `cns` are not parsed (backlog 067).
+- Any other entry is read as a `.cns` state file (merged into `States`,
+  see below). Only when it is not found is `<entry>.zss` tried, and loaded
+  when present (`ScriptFile.File` is then `<entry>.zss`); when neither is
+  found the entry is reported in `StateErrors`.
+- `.cns` and `.zss` state files may be mixed.
 
 A `.zss` that is missing, unreadable or malformed is non-fatal: its
 `ScriptFile` carries `Error` (naming the file and the step) and an empty
-`Script`; the load succeeds. See
+`Script`, the same problem is listed in `StateErrors`, and the load
+succeeds. See
 [`.vibe/decisions/032-zss-scripts-wired-into-character-ikemen-file-selection.md`](../.vibe/decisions/032-zss-scripts-wired-into-character-ikemen-file-selection.md).
 
-`LoadBytes` takes the scripts as `zssFiles`, a map keyed by the `.def` entry
-text (path separators and letter case ignored; `nil` means none supplied).
-For the fallback, supply the script under `"<entry>.zss"` (for example
-`"common1.cns.zss"`). A key equal to the non-`.zss` entry itself means "that
-file exists": it is not read as zss and the fallback is not taken.
+`LoadBytes` takes the state files as `stateFiles`, a map keyed by the
+`.def` entry text (path separators and letter case ignored; `nil` means
+none supplied), `.cns` and `.zss` alike. There is no folder to search, so
+the caller supplies `stcommon`'s bytes (usually the engine's `common1.cns`)
+under its `.def` entry text, and an `st`/`stN` entry naming the same file
+as the `cns` entry must be supplied there too: `cnsBytes` is not reused. For the fallback,
+supply the script under `"<entry>.zss"` (for example `"common1.cns.zss"`).
+
+### Merged state table
+
+`Character.States` is every state the character runs, merged the way
+Ikemen GO compiles them: the `st`/`stN` files in `StateFiles` order, then
+the `.cmd` file's states, then `stcommon`. The `.def` `cns` entry adds
+nothing here; it stays in `StateDefs`. Each `State` is a number plus one
+`StatePart` per file that defines it, in merge order, each part naming its
+`File` and holding either a `CNS` state or a `ZSS` Statedef block.
+
+- States appear in the order their number is first defined.
+- A state number `>= 0` keeps its first definition only.
+- A negative state (e.g. `-1`) accumulates one part per defining file,
+  earlier files first: always for `.zss`, and for `.cns` only for an
+  Ikemen GO character (an `ikemenversion` where, reading its first two dotted numbers in order,
+  one is not 0 before any is unreadable); for a MUGEN character's `.cns` the first definition wins.
+- A state defined twice inside one `.cns` file keeps its first
+  definition. Inside one `.zss` file the repeat is skipped and reported in
+  `StateErrors` (Ikemen GO rejects that file).
+- A `.zss` Statedef whose number is not a plain integer is skipped and
+  reported in `StateErrors`.
+- Of the `.cmd` file, only the states from its first real `[Statedef `
+  header on are merged (`cmd.CommandFile.RealStates`), as Ikemen GO skips
+  every line before it.
+
+`Load` and `LoadFS` look up each state file (`st`, `stN`, the `.zss`
+fallback, `stcommon`) in the character's folder, then in each of
+`searchDirs` in turn — the role of Ikemen GO's motif and `data/` folders,
+where the engine's `common1.cns` is found. A state file found nowhere,
+unreadable or unparseable does not fail the load: it is left out of the
+merge and listed in `StateErrors` (one `StateError{File, Error}` each);
+the other files are still merged. See
+[`.vibe/decisions/035-merged-state-table-in-load.md`](../.vibe/decisions/035-merged-state-table-in-load.md).
 
 Ikemen GO move lists: `[Files]` keys `movelist`, `movelist0`, `movelist1`, ...
 (`def.CharacterInfo.Movelists`) are loaded into `Character.Movelists`, one
 `Movelist{Key, Index, File, Text, Error}` per declared key. `Load` reads each
 file next to the `.def` (Ikemen GO also searches the working directory and
 `data/`, which are not searched here); `LoadBytes` takes them as
-`movelistFiles`, keyed like `zssFiles`. `Text` is the file as written, only a
+`movelistFiles`, keyed like `stateFiles`. `Text` is the file as written, only a
 leading UTF-8 byte order mark removed. A file that cannot be read is
 non-fatal: its entry carries `Error` and an empty `Text`. To pick a text for
 a selected index as Ikemen GO does, take the first entry of that `Index`
@@ -159,7 +220,8 @@ because the `Statedef` header parser rejects `const(...)` and relative
 ### Example
 
 ```go
-c, err := character.Load("kfm.def")
+// The second argument is searched for state files (stcommon) not found next to kfm.def.
+c, err := character.Load("chars/kfm/kfm.def", "data")
 if err != nil {
     log.Fatal(err) // .def file, or a file it references, is missing/unreadable
 }
@@ -173,7 +235,10 @@ for _, frame := range c.Animations[0].Frames {
         sprite.Group, sprite.Image, sprite.Width, sprite.Height)
 }
 
-fmt.Printf("%d states, %d sound groups\n", len(c.StateDefs), len(c.Sounds))
+fmt.Printf("%d states, %d sound groups\n", len(c.States), len(c.Sounds))
+for _, e := range c.StateErrors {
+    fmt.Printf("state file %s skipped: %s\n", e.File, e.Error)
+}
 ```
 
 Assembling a `Character` from animations/sprites/states already loaded in
@@ -553,8 +618,12 @@ case-insensitively, as are their keys); any other section — `[Arcade]`,
 validation, and parsing continues into the next known section rather than
 aborting. Within a known section, an unrecognized key (e.g. `displayname`) is likewise ignored. Comment lines (`;`, whole-line or trailing)
 are stripped before parsing, and a value may optionally be wrapped in double
-quotes, which are removed. `StateFiles` is sorted like Ikemen GO loads
-them (`st` first, then `stN` by number; equal numbers keep file order); `Palettes` is collected and then sorted by its numeric suffix
+quotes, which are removed. As in Ikemen GO, only the first `[Info]` and
+the first `[Files]` section are read (a later one is ignored like an
+unknown section), and a key written twice keeps its first value.
+`StateFiles` is sorted like Ikemen GO loads them (by the number of the
+`stN` key, `st` counting as 0; equal numbers, such as `st` and `st0`, keep
+file order); `Palettes` is collected and then sorted by its numeric suffix
 (`pal1`, `pal2`, ...), matching `CharacterInfo.Palettes`'s documented "in
 palette number order" contract regardless of the order those keys appeared
 in the file. See
@@ -636,8 +705,11 @@ unrecognized sections included.
 Mutating `Document.Info` has no effect on `Serialize`'s output. To save an
 edited `Info`, call `Document.SerializeEdited(w, info)`, mirroring
 `air.Document`: only changed `key = value` lines are patched in place
-(comments, unrecognized sections and ordering are kept); appended `st`/`pal`
-keys use "max existing number + 1". An empty original falls back to a fresh
+(comments, unrecognized sections and ordering are kept); edits go to the
+first `[Info]`/`[Files]` section and to the first occurrence of a key, the
+ones `Parse` reads; appended `st`/`pal` keys use "max existing number + 1";
+removing a `st`/`pal` entry also removes the later lines repeating its key,
+which `Parse` ignored, so they do not take its place on the next read. An empty original falls back to a fresh
 `Serialize`. `SerializeEdited` is the supported way to save an edited model while
 keeping unrelated comments/ordering — see
 [`.vibe/decisions/033-format-preserving-edits-per-format-alignment.md`](../.vibe/decisions/033-format-preserving-edits-per-format-alignment.md).
@@ -915,6 +987,7 @@ type CommandFile struct {
     Defaults CommandDefaults
     Commands []Command
     States   []cns.StateDef // the linked "always" state (Statedef -1), parsed via cns.Parse
+    RealStates []cns.StateDef // States without a synthesized -1 (see below); not in JSON
 }
 
 type CommandDefaults struct {
@@ -970,7 +1043,11 @@ before their `[State ...]` controllers, since `-1` is the only Statedef
 number a `.cmd` "always" section can ever use. `Parse` compensates by
 synthesizing that header before delegating to `cns.Parse`, only when the
 file never declares one explicitly — found via a real-character corpus
-scan (Marvel's "Jean Grey" and "Nova"). See
+scan (Marvel's "Jean Grey" and "Nova"). `RealStates` holds `States`
+without that synthesized state: only the states from the first real
+`[Statedef ` header on, `nil` when there is none, equal to `States` when
+no header was synthesized. Ikemen GO skips every line before that header,
+so `RealStates` is what `character.Load` merges into `Character.States`. See
 [`.vibe/decisions/026-cmd-parse-synthesizes-implicit-statedef-minus-1-header.md`](../.vibe/decisions/026-cmd-parse-synthesizes-implicit-statedef-minus-1-header.md).
 
 ### Error handling

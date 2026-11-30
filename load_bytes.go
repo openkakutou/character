@@ -47,10 +47,14 @@ import (
 // the load succeeds, Commands is the normalized empty value and
 // CommandError describes the failure. See .vibe/decisions/031.
 //
-// zssFiles supplies the .zss scripts the .def declares (st, stN, stcommon),
-// keyed by the .def entry text, with separators and letter case ignored
-// (nil = none). A declared .zss that is not supplied, or does not parse, is
-// reported in its Scripts entry's Error, not as a failure of the load.
+// stateFiles supplies the state files the .def declares (st, stN, stcommon),
+// .cns and .zss alike, keyed by the .def entry text, with separators and
+// letter case ignored (nil = none). They are merged into Character.States
+// like Load does (see .vibe/decisions/035): the caller supplies stcommon's
+// bytes under its .def entry text, as there is no folder to search. A
+// declared file that is not supplied, or does not parse, is reported in
+// Character.StateErrors (and in its Scripts entry's Error for a .zss), not
+// as a failure of the load.
 //
 // movelistFiles supplies the move list text files the .def declares
 // ("movelist", "movelistN"), keyed by the .def value as written, with
@@ -61,10 +65,8 @@ import (
 // Ikemen GO's fallback applies to a non-.zss entry (e.g.
 // "stcommon = common1.cns") that is not found: its "<entry>.zss" sibling is
 // loaded. Supply that script under the key "<entry>.zss" (e.g.
-// "common1.cns.zss"), matching its name on disk. Keying it under the entry
-// itself (e.g. "common1.cns") means "that .cns file exists": it is not read
-// as zss and the fallback is not taken. See .vibe/decisions/032.
-func LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte, zssFiles, movelistFiles map[string][]byte) (*Character, error) {
+// "common1.cns.zss"), matching its name on disk. See .vibe/decisions/032.
+func LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte, stateFiles, movelistFiles map[string][]byte) (*Character, error) {
 	info, err := def.Parse(bytes.NewReader(defBytes))
 	if err != nil {
 		return nil, fmt.Errorf("character: parsing character definition bytes: %w", err)
@@ -85,24 +87,12 @@ func LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte
 		return nil, fmt.Errorf("character: parsing combat logic bytes: %w", err)
 	}
 
-	normalized := make(map[string][]byte, len(zssFiles))
-	for name, data := range zssFiles {
-		normalized[normalizeZssKey(name)] = data
-	}
-	scripts := resolveScripts(info, func(entry string) ([]byte, error) {
-		data, ok := normalized[normalizeZssKey(entry)]
-		if !ok {
-			return nil, fmt.Errorf("not supplied: %w", fs.ErrNotExist)
-		}
-		return data, nil
-	})
-
 	normalizedMovelists := make(map[string][]byte, len(movelistFiles))
 	for name, data := range movelistFiles {
-		normalizedMovelists[normalizeZssKey(name)] = data
+		normalizedMovelists[normalizeFileKey(name)] = data
 	}
 	movelists := resolveMovelists(info.Movelists, func(file string) ([]byte, error) {
-		data, ok := normalizedMovelists[normalizeZssKey(file)]
+		data, ok := normalizedMovelists[normalizeFileKey(file)]
 		if !ok {
 			return nil, fmt.Errorf("not supplied: %w", fs.ErrNotExist)
 		}
@@ -127,6 +117,18 @@ func LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte
 		}
 	}
 
+	normalized := make(map[string][]byte, len(stateFiles))
+	for name, data := range stateFiles {
+		normalized[normalizeFileKey(name)] = data
+	}
+	scripts, states, stateErrs := resolveStateFiles(info, commands, func(entry string) ([]byte, error) {
+		data, ok := normalized[normalizeFileKey(entry)]
+		if !ok {
+			return nil, fmt.Errorf("not supplied: %w", fs.ErrNotExist)
+		}
+		return data, nil
+	})
+
 	c := &Character{
 		Name:            info.Name,
 		Author:          info.Author,
@@ -140,6 +142,8 @@ func LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte
 		StateFiles:      info.StateFiles,
 		StateCommonFile: info.StateCommonFile,
 		Scripts:         scripts,
+		States:          states,
+		StateErrors:     stateErrs,
 		Palettes:        info.Palettes,
 		Animations:      animations,
 		Sprites:         sprites,
@@ -153,9 +157,9 @@ func LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte
 	return c, nil
 }
 
-// normalizeZssKey folds a .def entry to the form zssFiles keys are compared
+// normalizeFileKey folds a .def entry to the form the stateFiles and movelistFiles keys are compared
 // in: forward slashes, lower case.
-func normalizeZssKey(name string) string {
+func normalizeFileKey(name string) string {
 	return strings.ToLower(strings.ReplaceAll(name, "\\", "/"))
 }
 

@@ -92,7 +92,7 @@ func TestSerializeEdited_NewNameInExistingInfo_IsQuotedAndInsertedAfterLastKey(t
 
 func TestSerializeEdited_RepeatedKey_EditsTheLineParseUses(t *testing.T) {
 	src := "[Info]\nname = first\nname = second\n"
-	want := "[Info]\nname = first\nname = third\n"
+	want := "[Info]\nname = third\nname = second\n"
 	assertEdited(t, src, want, func(i *CharacterInfo) { i.Name = "third" })
 }
 
@@ -164,4 +164,62 @@ func TestSerializeEdited_FieldAddedAfterLastLineWithoutNewline_TerminatesItFirst
 	src := "[Info]\nname = A"
 	want := "[Info]\nname = A\nauthor = \"B\"\n"
 	assertEdited(t, src, want, func(i *CharacterInfo) { i.Author = "B" })
+}
+
+// A duplicated st key is ignored by Parse (first value counts), so editing
+// the real slots must leave the ignored line alone.
+func TestSerializeEdited_DuplicatedStKey_IgnoredLineStaysAndRealSlotsPatched(t *testing.T) {
+	src := "[Files]\nst1 = a.st\nst2 = b.st\nst1 = ignored.st\n"
+	want := "[Files]\nst1 = a.st\nst2 = c.st\nst1 = ignored.st\n"
+	assertEdited(t, src, want, func(i *CharacterInfo) { i.StateFiles[1] = "c.st" })
+}
+
+// Removing a state file slot must also remove the ignored later duplicate of
+// its key, or it would take the slot's place on reparse.
+func TestSerializeEdited_RemovedStateFileWithIgnoredDuplicate_ReparsesEmpty(t *testing.T) {
+	src := "[Files]\nst1 = a.st\nst2 = b.st\nst1 = ignored.st\n"
+	got := editedOutput(t, src, func(i *CharacterInfo) { i.StateFiles = nil })
+	if got != "[Files]\n" {
+		t.Errorf("got %q, want only the header", got)
+	}
+	if sf := reparse(t, got).StateFiles; len(sf) != 0 {
+		t.Errorf("reparsed StateFiles = %v, want none", sf)
+	}
+}
+
+func TestSerializeEdited_RemovedPaletteWithIgnoredDuplicate_ReparsesEmpty(t *testing.T) {
+	src := "[Files]\npal1 = a.act\npal1 = ignored.act\n"
+	got := editedOutput(t, src, func(i *CharacterInfo) { i.Palettes = nil })
+	if p := reparse(t, got).Palettes; len(p) != 0 {
+		t.Errorf("reparsed Palettes = %v, want none (output %q)", p, got)
+	}
+}
+
+func TestSerializeEdited_DuplicatedFileKey_PatchesTheFirstLine(t *testing.T) {
+	src := "[Files]\ncmd = first.cmd\ncmd = second.cmd\n"
+	want := "[Files]\ncmd = new.cmd\ncmd = second.cmd\n"
+	assertEdited(t, src, want, func(i *CharacterInfo) { i.CommandFile = "new.cmd" })
+}
+
+func TestSerializeEdited_TwoFilesSections_AddedStateAppendsInFirstSection(t *testing.T) {
+	src := "[Files]\nst = a.cns\ncmd = a.cmd\n\n[Files]\nst1 = b.cns\ncmd = b.cmd\n"
+	want := "[Files]\nst = a.cns\ncmd = a.cmd\nst1 = c.cns\n\n[Files]\nst1 = b.cns\ncmd = b.cmd\n"
+	assertEdited(t, src, want, func(i *CharacterInfo) { i.StateFiles = append(i.StateFiles, "c.cns") })
+}
+
+func TestSerializeEdited_TwoFilesSections_EditedCmdPatchesFirstSectionLine(t *testing.T) {
+	src := "[Files]\ncmd = a.cmd\n\n[Files]\ncmd = b.cmd\n"
+	want := "[Files]\ncmd = x.cmd\n\n[Files]\ncmd = b.cmd\n"
+	assertEdited(t, src, want, func(i *CharacterInfo) { i.CommandFile = "x.cmd" })
+}
+
+func TestSerializeEdited_TwoInfoSections_EditedNamePatchesFirstSectionOnly(t *testing.T) {
+	src := "[Info]\nname = A\n\n[Info]\nname = B\n"
+	want := "[Info]\nname = C\n\n[Info]\nname = B\n"
+	assertEdited(t, src, want, func(i *CharacterInfo) { i.Name = "C" })
+}
+
+func TestSerializeEdited_TwoFilesSections_NoChangeIsByteExact(t *testing.T) {
+	src := "[Info]\nname = A\n[Files]\nst = a.cns\n[Info]\nname = B\n[Files]\nst1 = b.cns\npal1 = p.act\n"
+	assertEdited(t, src, src, func(*CharacterInfo) {})
 }

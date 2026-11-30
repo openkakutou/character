@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -284,5 +285,55 @@ value = 2
 	}
 	if len(file.States[0].Controllers) != 2 {
 		t.Fatalf("expected both [State -1, ...] blocks under the one Statedef, got %d Controllers", len(file.States[0].Controllers))
+	}
+}
+
+// Ikemen GO skips every line of a .cmd until a real "[Statedef " header
+// (compiler.go:7235-7238): RealStates leaves out the synthesized -1 only.
+func TestParse_RealStates_LeavesOutOnlyTheSynthesizedState(t *testing.T) {
+	stray := "[State -1, a]\ntype = StrayA\ntrigger1 = 1\n\n"
+	real := "[Statedef -1]\n\n[State -1, b]\ntype = RealB\ntrigger1 = 1\n"
+	for name, tc := range map[string]struct {
+		src       string
+		wantTypes []string
+	}{
+		"headerless":      {stray, nil},
+		"real header":     {real, []string{"RealB"}},
+		"stray then real": {stray + real, []string{"RealB"}},
+		"no state at all": {"[Command]\nname = \"a\"\ncommand = a\n", nil},
+	} {
+		file, err := Parse(strings.NewReader(tc.src))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got []string
+		for _, s := range file.RealStates {
+			for _, c := range s.Controllers {
+				got = append(got, c.Type)
+			}
+		}
+		if strings.Join(got, ",") != strings.Join(tc.wantTypes, ",") {
+			t.Errorf("%s: RealStates controllers = %v, want %v", name, got, tc.wantTypes)
+		}
+	}
+}
+
+func TestParse_StrayStateBeforeRealStatedef_StatesKeepsTheSynthesizedStateForDecision026(t *testing.T) {
+	src := "[State -1, a]\ntype = StrayA\ntrigger1 = 1\n\n[Statedef -1]\n\n[State -1, b]\ntype = RealB\ntrigger1 = 1\n"
+	file, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range file.States {
+		var types []string
+		for _, c := range s.Controllers {
+			types = append(types, c.Type)
+		}
+		got = append(got, fmt.Sprintf("%d:%s", s.Number, strings.Join(types, "+")))
+	}
+	want := "-1:StrayA,-1:RealB"
+	if strings.Join(got, ",") != want {
+		t.Errorf("States = %q, want %q (synthesized state, then the real one)", strings.Join(got, ","), want)
 	}
 }

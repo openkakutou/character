@@ -19,7 +19,8 @@ type srcLine struct {
 // sourceLayout records, for the recognized keys of [Info] and [Files], the
 // index of the source line holding each one. Scalar keys map "section.key"
 // (lowercase) to every line carrying it, in source order (Parse takes the
-// value from the last); stateFiles and palettes list the lines in
+// value from the first); ignored maps the line of a stateFiles or palettes
+// slot to the later lines repeating its key, which Parse ignores; stateFiles and palettes list the lines in
 // CharacterInfo order, with maxStateNumber and maxPaletteNumber the highest
 // key numbers seen ("st" counts as 0; -1 and 0 when there are none).
 type sourceLayout struct {
@@ -27,8 +28,9 @@ type sourceLayout struct {
 	scalars                          map[string][]int
 	stateFiles                       []int
 	palettes                         []int
+	ignored                          map[int][]int
 	maxStateNumber, maxPaletteNumber int
-	sectionEnd                       map[string]int // last key line (or header) of the section's last occurrence
+	sectionEnd                       map[string]int // last key line (or header) of the section's first occurrence, the one Parse reads
 }
 
 func splitLines(source []byte) []srcLine {
@@ -52,9 +54,12 @@ func splitLines(source []byte) []srcLine {
 
 // indexSource mirrors Parse's line classification, recording line numbers.
 func indexSource(source []byte) sourceLayout {
-	l := sourceLayout{lines: splitLines(source), scalars: map[string][]int{}, sectionEnd: map[string]int{}, maxStateNumber: -1}
+	l := sourceLayout{lines: splitLines(source), scalars: map[string][]int{}, ignored: map[int][]int{}, sectionEnd: map[string]int{}, maxStateNumber: -1}
 	type entry struct{ number, line int }
 	var sts, pals []entry
+	seenStateKeys := map[string]bool{}
+	firstLine := map[string]int{} // slot key -> line of its first occurrence
+	seenSections := map[string]bool{}
 	section := ""
 	for n, ln := range l.lines {
 		text := stripComment(ln.body)
@@ -66,6 +71,9 @@ func indexSource(source []byte) sourceLayout {
 				continue // Parse rejects this; ParseDocument never gets here.
 			}
 			section = strings.ToLower(strings.TrimSpace(text[1 : len(text)-1]))
+			if isRepeatedKnownSection(seenSections, section) {
+				section = "" // Parse ignores a later [Info]/[Files]; edits never touch it.
+			}
 			if section == "info" || section == "files" {
 				l.sectionEnd[section] = n
 			}
@@ -79,18 +87,25 @@ func indexSource(source []byte) sourceLayout {
 			continue
 		}
 		lk := strings.ToLower(key)
+		slotID := section + "." + lk
+		isSlotKey := section == "files" && (stateFileKeyPattern.MatchString(key) || paletteKeyPattern.MatchString(key))
+		if first, repeated := firstLine[slotID]; isSlotKey && repeated {
+			l.ignored[first] = append(l.ignored[first], n)
+			l.sectionEnd[section] = n
+			continue
+		}
+		if isSlotKey {
+			firstLine[slotID] = n
+		}
 		switch {
 		case section == "info" && (lk == "name" || lk == "author"):
 			l.scalars[section+"."+lk] = append(l.scalars[section+"."+lk], n)
 		case section == "files" && scalarFileKeys[lk]:
 			l.scalars[section+"."+lk] = append(l.scalars[section+"."+lk], n)
 		case section == "files" && stateFileKeyPattern.MatchString(key):
-			number := -1
-			if m := stateFileKeyPattern.FindStringSubmatch(key); m[1] != "" {
-				number, _ = strconv.Atoi(m[1])
-			}
+			number, _ := stateFileNumber(key, seenStateKeys)
 			sts = append(sts, entry{number, n})
-			l.maxStateNumber = max(l.maxStateNumber, number, 0)
+			l.maxStateNumber = max(l.maxStateNumber, number)
 		case section == "files" && paletteKeyPattern.MatchString(key):
 			number, _ := strconv.Atoi(paletteKeyPattern.FindStringSubmatch(key)[1])
 			pals = append(pals, entry{number, n})
@@ -169,7 +184,7 @@ func patchValue(body, value string) string {
 //     casing, spacing around "=", surrounding quotes (kept if the original
 //     was quoted), trailing ";" comment and the line's own ending (CRLF/LF)
 //     are kept. When a key repeats, the line Parse takes the value from
-//     (the last one) is the one edited.
+//     (the first one) is the one edited.
 //   - A field cleared to its zero value has its line removed, every line
 //     of the key if it repeats (nothing else).
 //   - A field newly set gets a new line placed right after the last key line
@@ -180,7 +195,8 @@ func patchValue(body, value string) string {
 //     file's dominant line ending (LF on a tie or an empty file).
 //   - StateFiles and Palettes are aligned by index with the existing
 //     st/stN and palN lines in CharacterInfo order: differing entries are
-//     patched, surplus lines removed, extra entries appended after the last
+//     patched, surplus lines removed (with the later lines repeating their
+//     key, which Parse ignores), extra entries appended after the last
 //     key line of [Files], each numbered from the highest existing number
 //     plus one: "st" (number 0) then "stN", and "palN" starting at pal1.
 //     Contiguous files get the numbers Serialize writes; sparse ones never
@@ -207,7 +223,7 @@ func (d *Document) SerializeEdited(w io.Writer, info CharacterInfo) error {
 				remove[idx] = true
 			}
 		case present:
-			idx := idxs[len(idxs)-1]
+			idx := idxs[0]
 			replace[idx] = patchValue(l.lines[idx].body, newV)
 		case newV != "":
 			value := newV
@@ -226,6 +242,9 @@ func (d *Document) SerializeEdited(w io.Writer, info CharacterInfo) error {
 			switch {
 			case i >= len(newV):
 				remove[lines[i]] = true
+				for _, dup := range l.ignored[lines[i]] {
+					remove[dup] = true // else it would take the slot's place on reparse
+				}
 			case i < len(oldV) && oldV[i] != newV[i]:
 				replace[lines[i]] = patchValue(l.lines[lines[i]].body, newV[i])
 			}

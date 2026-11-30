@@ -23,7 +23,7 @@ never touch it.
 The module registers a single global on `js.Global()`:
 
 ```js
-globalThis.OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes[, sndBytes[, cmdBytes[, zssFiles[, movelistFiles]]]])
+globalThis.OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes[, sndBytes[, cmdBytes[, stateFiles[, movelistFiles]]]])
 ```
 
 - **Arguments**: four required `Uint8Array`s — the raw bytes of a
@@ -40,15 +40,23 @@ globalThis.OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes[, sn
   argument, `cmdBytes`, is the character's `.cmd` file: the returned
   character carries it as `commands`, and a malformed one does not fail the
   load — `commands` is empty and `commandError` holds the message (see
-  `.vibe/decisions/031`). A seventh optional argument, `zssFiles`, is a plain
-  object mapping each `.zss` entry text of the `.def` (`st`, `stN`,
-  `stcommon`) to a `Uint8Array`; keys ignore path separators and letter case.
-  The scripts come back as `scripts`: `[{ file, script, error }]`, and a
-  missing or malformed one does not fail the load (`error` is set,
-  `script` is empty). For Ikemen GO's fallback (an entry such as
-  `common1.cns` that is not found), supply the script under
-  `"common1.cns.zss"`. A value that is not an object of byte arrays is an
-  error (see `.vibe/decisions/032`). An eighth optional argument,
+  `.vibe/decisions/031`). A seventh optional argument, `stateFiles`, is a plain
+  object mapping each state file entry text of the `.def` (`st`, `stN`,
+  `stcommon`, `.cns` or `.zss`) to a `Uint8Array`; keys ignore path
+  separators and letter case. There is no folder to search: supply
+  `stcommon`'s bytes (usually the engine's `common1.cns`) under its entry
+  text, and an `st`/`stN` entry naming the same file as the `cns` entry
+  there too (`cnsBytes` is not reused). The files are merged into `states`:
+  `[{ number, parts: [{ file, cns | zss }] }]`, merged the way Ikemen GO
+  compiles them (see [docs/api.md](api.md#merged-state-table) and
+  `.vibe/decisions/035`). The `.zss` files also come back as `scripts`:
+  `[{ file, script, error }]`. A declared file left out, or that does not
+  parse, does not fail the load: it is listed in `stateErrors`:
+  `[{ file, error }]` (field omitted when there is none), and for a `.zss`
+  its `scripts` entry has `error` set and an empty `script`. For Ikemen GO's
+  fallback (a non-`.zss` entry such as `common1.cns` that is not
+  supplied), supply the script under `"common1.cns.zss"`. A value that is
+  not an object of byte arrays is an error (see `.vibe/decisions/032`). An eighth optional argument,
   `movelistFiles`, is the same kind of object for Ikemen GO's move list text
   files, keyed by the value written after `movelist`/`movelistN` in the
   `.def`. They come back as `movelists`: `[{ key, index, file, text, error }]`,

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- A loaded character now carries the full table of states it will run, built the way Ikemen GO builds it: its state files in order, then the states of its command file, then its common state file. The first definition of a state wins; negative states add up across files the way Ikemen GO does it. Each state names the file it comes from. A state file that cannot be found or read does not stop the load: it is listed with the reason. Loading can be given extra folders to look in, such as the game's folder holding the shared common states. The web build accepts every state file (`.cns` and `.zss`) through its state files argument and returns the same table.
+
+### Changed
+- A character definition read with a key written twice, or with a second `[Info]` or `[Files]` section, now keeps what Ikemen GO keeps: the first value of a key and the first section of each kind. Saving an edited definition changes those same lines, and removing a state file also removes its ignored repeats so it does not come back.
+
 ## [0.23.2] - 2026-11-30
 
 ### Fixed

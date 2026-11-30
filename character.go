@@ -55,6 +55,18 @@ type Character struct {
 	// non-fatal Error. It is empty for a MUGEN character, which has no
 	// .zss. See .vibe/decisions/032.
 	Scripts []ScriptFile `json:"scripts"`
+	// States is every state the character runs, merged the Ikemen GO way:
+	// the st/stN files, then the .cmd file's states, then stcommon, each
+	// state with one part per defining file (see mergeStates and
+	// .vibe/decisions/035). The .def cns entry adds nothing here, it stays in
+	// StateDefs. A state file that could not be used is left out and
+	// reported in StateErrors.
+	States []State `json:"states"`
+	// StateErrors lists the state files that could not be read, found
+	// (Load searches the character folder, then its searchDirs) or parsed,
+	// one entry each. They are non-fatal: the load still succeeds, like
+	// CommandError.
+	StateErrors []StateError `json:"stateErrors,omitempty"`
 	// Sounds is the character's decoded sound effects, resolved from
 	// SoundFile via the external github.com/openkakutou/snd module.
 	// Unlike Sprites/Animations/StateDefs, SoundFile is optional: it is

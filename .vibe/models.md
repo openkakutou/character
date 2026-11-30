@@ -10,7 +10,7 @@
 | SoundFile | string | Path to the .snd sound file (.def `[Files]` "sound") |
 | CommandFile | string | Path to the .cmd command input file (.def `[Files]` "cmd") |
 | ConstantsFile | string | Path to the main .cns combat logic file (.def `[Files]` "cns") |
-| StateFiles | []string | Additional state files beyond ConstantsFile: `st` first, then `stN` by number |
+| StateFiles | []string | Additional state files beyond ConstantsFile, ordered by numeric suffix with `st` counting as 0 (ties keep file order); a duplicated `st`/`stN` key keeps only its first value, like every `[Info]`/`[Files]` key, and a repeated `[Info]`/`[Files]` section is ignored (Ikemen GO behaviour) |
 | StateCommonFile | string | Path to the common state file (.def `[Files]` "stcommon"), json `stateCommonFile` |
 | Palettes | []string | .act palette files, in palette number order (.def `[Files]` "pal1", "pal2", ...) |
 
@@ -48,16 +48,18 @@ Defined in: `def/document.go`
 | Commands | cmd.CommandFile | Parsed `.cmd` (from `CommandFile` via `Load`, or `cmdBytes` via `LoadBytes`); always normalized (no nil slice/map), empty when none declared/supplied or on failure — item 059, `.vibe/decisions/031` |
 | CommandError | string | Non-empty when a declared/supplied `.cmd` could not be opened or parsed; non-fatal, omitted from JSON when empty |
 | Scripts | []ScriptFile | `.zss` scripts from `StateFiles` then `StateCommonFile`, Ikemen GO load order; never nil, json `scripts` (item 060, `.vibe/decisions/032`) |
+| States | []State | Merged state table: every state of the `st`/`stN` files, then `Commands.RealStates`, then `stcommon`, `.cns` and `.zss` alike, merged the Ikemen GO way by `mergeStates`; the `.def` `cns` entry stays in `StateDefs` only; never nil, json `states` (`.vibe/decisions/035`) |
+| StateErrors | []StateError | State files that could not be found (character folder, then `searchDirs`), read or parsed, plus ZSS Statedefs that cannot be keyed; non-fatal, omitted from JSON when empty |
 
-Every field carries a `json:"..."` tag (`name`, `author`, `spriteFile`, `animationFile`, `soundFile`, `commandFile`, `constantsFile`, `stateFiles`, `stateCommonFile`, `palettes`, `animations`, `sprites`, `stateDefs`, `sounds`). Both `Load` and `LoadBytes` populate every `CharacterInfo`-derived field, not just `Name` (backlog item 038).
+Every field carries a `json:"..."` tag (`name`, `author`, `spriteFile`, `animationFile`, `soundFile`, `commandFile`, `constantsFile`, `stateFiles`, `stateCommonFile`, `palettes`, `animations`, `sprites`, `stateDefs`, `sounds`, `commands`, `commandError`, `scripts`, `states`, `stateErrors`). Both `Load` and `LoadBytes` populate every `CharacterInfo`-derived field, not just `Name` (backlog item 038).
 
 Method: `(*Character) ResolveSprite(frame air.Frame) (sff.Sprite, error)` — resolves `frame`'s `(Group, Image)` reference against `Sprites`, by delegating to `air.NewSpriteResolver(c.Sprites)`; returns the same descriptive error `SpriteResolver.Resolve` does when no match exists, including when `Sprites` is empty (e.g. a zero-value `Character`).
 
-Package function: `Load(path string) (*Character, error)` — the top-level entry point: opens the `.def` file at `path`, parses it with `def.Parse`, resolves its `.air`/`.sff`/`.cns`/`.snd` references against `path`'s own directory, reads them with `air.Parse`/`sff.Load`/`cns.Parse`/`snd`-based decoding, and returns the assembled `Character`. A missing or unreadable `.def`/`.air`/`.sff`/`.cns` file returns a descriptive error rather than panicking; `SoundFile` is the one exception — empty is not an error, but declared-and-broken still is (item 057, `.vibe/decisions/029`).
+Package function: `Load(path string, searchDirs ...string) (*Character, error)` (and `LoadFS(fsys fs.FS, name string, searchDirs ...string)`, the same over an `fs.FS`) — the top-level entry point: opens the `.def` file at `path`, parses it with `def.Parse`, resolves its `.air`/`.sff`/`.cns`/`.snd` references against `path`'s own directory, reads them with `air.Parse`/`sff.Load`/`cns.Parse`/`snd`-based decoding, and returns the assembled `Character`. A missing or unreadable `.def`/`.air`/`.sff`/`.cns` file returns a descriptive error rather than panicking; `SoundFile` is the one exception — empty is not an error, but declared-and-broken still is (item 057, `.vibe/decisions/029`). State files (`st`, `stN`, the `.zss` fallback, `stcommon`) not in the character folder are looked up in each of `searchDirs` in turn (where the engine's `common1.cns` lives); one found nowhere or unparseable is reported in `StateErrors`, never fails the load.
 
-Package function: `LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte, zssFiles map[string][]byte) (*Character, error)` — filesystem-independent counterpart of `Load`, for a caller (chiefly `cmd/wasm`) that already holds each file's bytes in memory: parses each buffer directly, never resolving referenced paths itself. `sndBytes` may be `nil`/empty, meaning "no sound data" (item 057). Every slice/map reachable from the returned `Character` is normalized to non-`nil` before returning, so its JSON marshaling never surprises a caller with `null` where an empty, iterable collection was expected. See `.vibe/decisions/019-wasm-entrypoint-byte-buffer-loading-and-json-contract.md`.
+Package function: `LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte, stateFiles, movelistFiles map[string][]byte) (*Character, error)` — filesystem-independent counterpart of `Load`, for a caller (chiefly `cmd/wasm`) that already holds each file's bytes in memory: parses each buffer directly, never resolving referenced paths itself. `sndBytes` may be `nil`/empty, meaning "no sound data" (item 057). `stateFiles` maps each `.def` state file entry (`st`, `stN`, `stcommon`, `.cns` or `.zss`, keys compared with separators and case folded) to its bytes and feeds `Scripts`/`States`/`StateErrors` like `Load` does; there is no folder to search, so the caller supplies `stcommon`'s bytes under its entry text. Every slice/map reachable from the returned `Character` is normalized to non-`nil` before returning, so its JSON marshaling never surprises a caller with `null` where an empty, iterable collection was expected. See `.vibe/decisions/019-wasm-entrypoint-byte-buffer-loading-and-json-contract.md`.
 
-Defined in: `character.go`, `load.go`, `load_bytes.go`, `load_sound.go`, `sound.go`
+Defined in: `character.go`, `load.go`, `load_bytes.go`, `load_zss.go`, `merge_states.go`, `load_sound.go`, `sound.go`
 
 ## ScriptFile
 | Field | Type | Notes |
@@ -67,6 +69,31 @@ Defined in: `character.go`, `load.go`, `load_bytes.go`, `load_sound.go`, `sound.
 | Error | string | Non-empty when the `.zss` could not be read or parsed; non-fatal, omitted from JSON when empty |
 
 `json:"..."`-tagged (`file`, `script`, `error`). Defined in: `load_zss.go`
+
+## State (merged state table entry)
+| Field | Type | Notes |
+|---|---|---|
+| Number | int | State number |
+| Parts | []StatePart | One part per defining file, in merge order: a single part for a state >= 0 (its first definition wins); a negative state accumulates a part per file in ZSS always, in CNS only for an Ikemen GO character (`ikemenversion` with a non-zero major or minor) |
+
+`json:"..."`-tagged (`number`, `parts`). Built by `mergeStates(files, ikemen)`: states appear in the order their number is first defined; a repeat inside one CNS file keeps the first definition, inside one ZSS file it is skipped and reported. Defined in: `merge_states.go`, see `.vibe/decisions/035-merged-state-table-in-load.md`
+
+## StatePart
+| Field | Type | Notes |
+|---|---|---|
+| File | string | File the part came from: the `.def` entry as written for a `.cns`, `ScriptFile.File` for a `.zss`, the `.def` `cmd` entry for the `.cmd` |
+| CNS | *cns.StateDef | Set for a `.cns` or `.cmd` definition (normalized for JSON); json `cns`, omitted when nil |
+| ZSS | *zss.Block | Set for a `.zss` Statedef block; json `zss`, omitted when nil |
+
+Exactly one of `CNS`/`ZSS` is set. Defined in: `merge_states.go`
+
+## StateError
+| Field | Type | Notes |
+|---|---|---|
+| File | string | State file concerned |
+| Error | string | Not found anywhere, unreadable, unparseable, a ZSS Statedef without a plain integer number, or a state repeated inside one ZSS file |
+
+`json:"..."`-tagged (`file`, `error`). Non-fatal, same shape as `ScriptFile.Error`. Defined in: `merge_states.go`
 
 ## Sound
 | Field | Type | Notes |
@@ -251,10 +278,11 @@ Defined by the external `github.com/openkakutou/sff` module (item 035); consumed
 | Defaults | CommandDefaults | File-level command-recognition defaults a Command falls back to |
 | Commands | []Command | Input command definitions (`.cmd [Command]` sections), in file order |
 | States | []cns.StateDef | The linked "always" state (`[Statedef -1]`/`[State ...]`), parsed via `cns.Parse` against the same source text rather than reimplemented |
+| RealStates | []cns.StateDef | `States` without the synthesized `[Statedef -1]`: only the states from the first real `[Statedef ` header on, the ones Ikemen GO compiles (it skips every line before it); equal to `States` when nothing was synthesized, nil when the file has no real header; not part of the JSON contract (`json:"-"`), feeds `Character.States` |
 
 `json:"..."`-tagged (`remap`, `defaults`, `commands`, `states`).
 
-Populated by `Parse(r io.Reader) (CommandFile, error)`, which reads `[Remap]`/`[Defaults]`/`[Command]` `.cmd` text into this shape while delegating the shared state-controller block to `cns.Parse` (synthesizing an implicit `[Statedef -1]` header first when the source omits one entirely, per real-world files). Written back out by `Serialize(w io.Writer, file CommandFile) error`. Wired into the root `Character` as `Character.Scripts` (item 060). See `.vibe/decisions/025-cmd-package-reuses-cns-for-state-triggering-block.md` and `.vibe/decisions/026-cmd-parse-synthesizes-implicit-statedef-minus-1-header.md`.
+Populated by `Parse(r io.Reader) (CommandFile, error)`, which reads `[Remap]`/`[Defaults]`/`[Command]` `.cmd` text into this shape while delegating the shared state-controller block to `cns.Parse` (synthesizing an implicit `[Statedef -1]` header first when the source omits one entirely, per real-world files). Written back out by `Serialize(w io.Writer, file CommandFile) error`. Wired into the root `Character` as `Character.Commands` (item 059), its `RealStates` merged into `Character.States` (`.vibe/decisions/035`). See `.vibe/decisions/025-cmd-package-reuses-cns-for-state-triggering-block.md` and `.vibe/decisions/026-cmd-parse-synthesizes-implicit-statedef-minus-1-header.md`.
 
 Defined in: `cmd/command.go`, `cmd/parser.go`, `cmd/serializer.go`
 

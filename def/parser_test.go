@@ -322,12 +322,28 @@ func TestParse_StateFilesInShuffledOrder_SortedStFirstThenByNumber(t *testing.T)
 	}
 }
 
-func TestParse_DuplicateStateNumbers_KeepFileOrder(t *testing.T) {
-	info, err := Parse(strings.NewReader("[Files]\nst1 = first\nst = zero\nst1 = second\n"))
+// Ikemen GO keeps the first value of a duplicated [Files] key
+// (src/common.go:1085-1088 at commit 54d4148a), so the second "st1" is
+// ignored.
+func TestParse_DuplicateStateKey_OnlyFirstValueCounts(t *testing.T) {
+	info, err := Parse(strings.NewReader("[Files]\nst1 = first\nst = zero\nST1 = second\nst2 = two\n"))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	want := "zero,first,second"
+	want := "zero,first,two"
+	if got := strings.Join(info.StateFiles, ","); got != want {
+		t.Errorf("StateFiles = %q, want %q", got, want)
+	}
+}
+
+// "st" is state file number 0 (src/compiler.go:8595-8601): on a tie with
+// "st0" the .def order decides.
+func TestParse_StAndSt0Tie_KeepFileOrder(t *testing.T) {
+	info, err := Parse(strings.NewReader("[Files]\nst0 = a\nst = b\nst1 = c\n"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := "a,b,c"
 	if got := strings.Join(info.StateFiles, ","); got != want {
 		t.Errorf("StateFiles = %q, want %q", got, want)
 	}
@@ -391,5 +407,45 @@ func TestParse_MovelistKey_OutsideFilesSection_Ignored(t *testing.T) {
 	}
 	if len(info.Movelists) != 0 {
 		t.Fatalf("expected no Movelists, got %#v", info.Movelists)
+	}
+}
+
+// Ikemen GO's IniSection keeps the first value of any duplicated key
+// (src/common.go:1079-1088, commit 54d4148a), for [Info] and [Files] alike.
+func TestParse_DuplicatedScalarKeys_FirstValueWins(t *testing.T) {
+	src := "[Info]\nname = \"A\"\nName = \"B\"\nauthor = x\nauthor = y\nmugenversion = 1\nmugenversion = 2\nikemenversion = 0.1\nikemenversion = 0.2\n" +
+		"[Files]\nstcommon = c1\nstcommon = c2\ncmd = m1\ncmd = m2\ncns = n1\ncns = n2\nsprite = s1\nsprite = s2\nanim = a1\nanim = a2\nsound = d1\nsound = d2\npal1 = p1\npal1 = p2\n"
+	info, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got := strings.Join([]string{info.Name, info.Author, info.MugenVersion, info.IkemenVersion, info.StateCommonFile, info.CommandFile, info.ConstantsFile, info.SpriteFile, info.AnimationFile, info.SoundFile, strings.Join(info.Palettes, "+")}, ",")
+	if got != "A,x,1,0.1,c1,m1,n1,s1,a1,d1,p1" {
+		t.Errorf("got %q", got)
+	}
+}
+
+// Ikemen GO reads only the first [Info] and the first [Files] section
+// (compiler.go:8580-8593, char.go:4273-4277).
+func TestParse_SecondFilesSection_IsIgnored(t *testing.T) {
+	info, err := Parse(strings.NewReader("[Files]\nst = a.cns\nsprite = a.sff\n[Files]\nst1 = b.cns\nsprite = b.sff\npal1 = p.act\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(info.StateFiles, []string{"a.cns"}) {
+		t.Errorf("StateFiles = %v, want [a.cns]", info.StateFiles)
+	}
+	if info.SpriteFile != "a.sff" || len(info.Palettes) != 0 {
+		t.Errorf("SpriteFile = %q, Palettes = %v, want a.sff and none", info.SpriteFile, info.Palettes)
+	}
+}
+
+func TestParse_SecondInfoSection_IsIgnored(t *testing.T) {
+	info, err := Parse(strings.NewReader("[Info]\nname = A\n[Files]\nst = a.cns\n[Info]\nname = B\nikemenversion = 1.0\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.IkemenVersion != "" || info.Name != "A" {
+		t.Errorf("Name = %q, IkemenVersion = %q, want A and empty", info.Name, info.IkemenVersion)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openkakutou/character/cmd"
 	"github.com/openkakutou/character/def"
 )
 
@@ -36,6 +37,12 @@ func (f *fakeReader) read(entry string) ([]byte, error) {
 	return []byte(s), nil
 }
 
+// scriptsOf is resolveStateFiles' Scripts result, what these tests check.
+func scriptsOf(info def.CharacterInfo, read func(entry string) ([]byte, error)) []ScriptFile {
+	scripts, _, _ := resolveStateFiles(info, cmd.CommandFile{}, read)
+	return scripts
+}
+
 func scriptFiles(scripts []ScriptFile) string {
 	names := make([]string, len(scripts))
 	for i, s := range scripts {
@@ -44,9 +51,9 @@ func scriptFiles(scripts []ScriptFile) string {
 	return strings.Join(names, ",")
 }
 
-func TestResolveScripts_ZssStateFile_LoadsBlocks(t *testing.T) {
+func TestResolveStateFiles_ZssStateFile_LoadsBlocks(t *testing.T) {
 	r := &fakeReader{files: map[string]string{"a.zss": zssFixtureText}}
-	got := resolveScripts(def.CharacterInfo{StateFiles: []string{"a.zss"}}, r.read)
+	got := scriptsOf(def.CharacterInfo{StateFiles: []string{"a.zss"}}, r.read)
 	if len(got) != 1 || got[0].File != "a.zss" || got[0].Error != "" {
 		t.Fatalf("got %+v", got)
 	}
@@ -55,9 +62,9 @@ func TestResolveScripts_ZssStateFile_LoadsBlocks(t *testing.T) {
 	}
 }
 
-func TestResolveScripts_MixedCnsAndZss_OnlyZssInScripts(t *testing.T) {
+func TestResolveStateFiles_MixedCnsAndZss_OnlyZssInScripts(t *testing.T) {
 	r := &fakeReader{files: map[string]string{"a.st": "x", "b.zss": zssFixtureText, "c.cns": "y"}}
-	got := resolveScripts(def.CharacterInfo{StateFiles: []string{"a.st", "b.zss", "c.cns"}}, r.read)
+	got := scriptsOf(def.CharacterInfo{StateFiles: []string{"a.st", "b.zss", "c.cns"}}, r.read)
 	if scriptFiles(got) != "b.zss" {
 		t.Errorf("files = %q, want only b.zss", scriptFiles(got))
 	}
@@ -68,66 +75,72 @@ func TestResolveScripts_MixedCnsAndZss_OnlyZssInScripts(t *testing.T) {
 	}
 }
 
-func TestResolveScripts_UppercaseExtensionAndBackslash_Recognized(t *testing.T) {
+func TestResolveStateFiles_UppercaseExtensionAndBackslash_Recognized(t *testing.T) {
 	r := &fakeReader{files: map[string]string{`sub\A.ZSS`: zssFixtureText}}
-	got := resolveScripts(def.CharacterInfo{StateFiles: []string{`sub\A.ZSS`}}, r.read)
+	got := scriptsOf(def.CharacterInfo{StateFiles: []string{`sub\A.ZSS`}}, r.read)
 	if len(got) != 1 || got[0].Error != "" || len(got[0].Script.Blocks) != 1 {
 		t.Errorf("got %+v", got)
 	}
 }
 
-func TestResolveScripts_ZssxExtension_NotTreatedAsZss(t *testing.T) {
+func TestResolveStateFiles_ZssxExtension_NotTreatedAsZss(t *testing.T) {
 	r := &fakeReader{files: map[string]string{"a.zssx": "whatever"}}
-	got := resolveScripts(def.CharacterInfo{StateFiles: []string{"a.zssx"}}, r.read)
+	got := scriptsOf(def.CharacterInfo{StateFiles: []string{"a.zssx"}}, r.read)
 	if len(got) != 0 {
 		t.Errorf("got %+v, want none", got)
 	}
 }
 
-func TestResolveScripts_StateFilesThenStcommon_KeepsInfoOrderStcommonLast(t *testing.T) {
+func TestResolveStateFiles_StateFilesThenStcommon_KeepsInfoOrderStcommonLast(t *testing.T) {
 	r := &fakeReader{files: map[string]string{"s.zss": zssFixtureText, "s1.zss": zssFixtureText, "s2.zss": zssFixtureText, "c.zss": zssFixtureText}}
 	info := def.CharacterInfo{StateFiles: []string{"s.zss", "s1.zss", "s2.zss"}, StateCommonFile: "c.zss"}
-	got := resolveScripts(info, r.read)
+	got := scriptsOf(info, r.read)
 	if scriptFiles(got) != "s.zss,s1.zss,s2.zss,c.zss" {
 		t.Errorf("order = %q", scriptFiles(got))
 	}
 }
 
-func TestResolveScripts_MissingCnsWithZssSibling_LoadsFallbackNamedAsLoaded(t *testing.T) {
+func TestResolveStateFiles_MissingCnsWithZssSibling_LoadsFallbackNamedAsLoaded(t *testing.T) {
 	r := &fakeReader{files: map[string]string{"common1.cns.zss": zssFixtureText}}
-	got := resolveScripts(def.CharacterInfo{StateCommonFile: "common1.cns"}, r.read)
+	got := scriptsOf(def.CharacterInfo{StateCommonFile: "common1.cns"}, r.read)
 	if len(got) != 1 || got[0].File != "common1.cns.zss" || got[0].Error != "" || len(got[0].Script.Blocks) != 1 {
 		t.Errorf("got %+v", got)
 	}
 }
 
-func TestResolveScripts_ExistingNonZssEntry_SkippedWithoutFallback(t *testing.T) {
+func TestResolveStateFiles_ExistingNonZssEntry_SkippedWithoutFallback(t *testing.T) {
 	r := &fakeReader{files: map[string]string{"a.st": "x", "a.st.zss": zssFixtureText}}
-	got := resolveScripts(def.CharacterInfo{StateFiles: []string{"a.st"}}, r.read)
+	got := scriptsOf(def.CharacterInfo{StateFiles: []string{"a.st"}}, r.read)
 	if len(got) != 0 {
 		t.Errorf("got %+v, want none: an existing non-zss file is not replaced by its .zss sibling", got)
 	}
 }
 
-func TestResolveScripts_NonZssStcommonMissingNoFallback_SilentlySkipped(t *testing.T) {
+func TestResolveStateFiles_NonZssStcommonMissingNoFallback_NoScript(t *testing.T) {
 	r := &fakeReader{}
-	got := resolveScripts(def.CharacterInfo{StateCommonFile: "common1.cns"}, r.read)
+	got := scriptsOf(def.CharacterInfo{StateCommonFile: "common1.cns"}, r.read)
 	if len(got) != 0 {
 		t.Errorf("got %+v, want none", got)
 	}
 }
 
-func TestResolveScripts_NonNotExistErrorOnNonZssEntry_DoesNotTriggerFallback(t *testing.T) {
+func TestResolveStateFiles_NonNotExistErrorOnNonZssEntry_ReportedWithoutFallback(t *testing.T) {
 	r := &fakeReader{failing: map[string]bool{"a.cns": true}, files: map[string]string{"a.cns.zss": zssFixtureText}}
-	got := resolveScripts(def.CharacterInfo{StateFiles: []string{"a.cns"}}, r.read)
-	if len(got) != 0 {
-		t.Errorf("got %+v, want none", got)
+	scripts, states, errs := resolveStateFiles(def.CharacterInfo{StateFiles: []string{"a.cns"}}, cmd.CommandFile{}, r.read)
+	if len(scripts) != 0 || len(states) != 0 {
+		t.Errorf("scripts = %+v states = %+v, want none", scripts, states)
+	}
+	if len(errs) != 1 || errs[0].File != "a.cns" || !strings.Contains(errs[0].Error, "disk exploded") {
+		t.Errorf("errs = %+v, want one for a.cns naming the failure", errs)
+	}
+	if strings.Join(r.asked, ",") != "a.cns" {
+		t.Errorf("asked = %v, want only a.cns (no a.cns.zss fallback)", r.asked)
 	}
 }
 
-func TestResolveScripts_MissingZss_ErrorNamesFileOthersStillLoaded(t *testing.T) {
+func TestResolveStateFiles_MissingZss_ErrorNamesFileOthersStillLoaded(t *testing.T) {
 	r := &fakeReader{files: map[string]string{"ok.zss": zssFixtureText}}
-	got := resolveScripts(def.CharacterInfo{StateFiles: []string{"gone.zss", "ok.zss"}}, r.read)
+	got := scriptsOf(def.CharacterInfo{StateFiles: []string{"gone.zss", "ok.zss"}}, r.read)
 	if len(got) != 2 {
 		t.Fatalf("got %+v", got)
 	}
@@ -142,24 +155,24 @@ func TestResolveScripts_MissingZss_ErrorNamesFileOthersStillLoaded(t *testing.T)
 	}
 }
 
-func TestResolveScripts_ZssReadFailsOtherwise_ErrorNotSilentlySkipped(t *testing.T) {
+func TestResolveStateFiles_ZssReadFailsOtherwise_ErrorKeptOnScript(t *testing.T) {
 	r := &fakeReader{failing: map[string]bool{"a.zss": true}}
-	got := resolveScripts(def.CharacterInfo{StateFiles: []string{"a.zss"}}, r.read)
+	got := scriptsOf(def.CharacterInfo{StateFiles: []string{"a.zss"}}, r.read)
 	if len(got) != 1 || !strings.Contains(got[0].Error, "disk exploded") {
 		t.Errorf("got %+v", got)
 	}
 }
 
-func TestResolveScripts_MalformedZss_ErrorNamesParsingStep(t *testing.T) {
+func TestResolveStateFiles_MalformedZss_ErrorNamesParsingStep(t *testing.T) {
 	r := &fakeReader{files: map[string]string{"bad.zss": "[Statedef\nfoo\n"}}
-	got := resolveScripts(def.CharacterInfo{StateFiles: []string{"bad.zss"}}, r.read)
+	got := scriptsOf(def.CharacterInfo{StateFiles: []string{"bad.zss"}}, r.read)
 	if len(got) != 1 || !strings.Contains(got[0].Error, "parsing") || !strings.Contains(got[0].Error, "bad.zss") {
 		t.Errorf("got %+v", got)
 	}
 }
 
-func TestResolveScripts_NoEntries_ReturnsNonNilEmpty(t *testing.T) {
-	got := resolveScripts(def.CharacterInfo{}, (&fakeReader{}).read)
+func TestResolveStateFiles_NoEntries_ReturnsNonNilEmpty(t *testing.T) {
+	got := scriptsOf(def.CharacterInfo{}, (&fakeReader{}).read)
 	if got == nil || len(got) != 0 {
 		t.Errorf("got %#v, want non-nil empty", got)
 	}
@@ -221,7 +234,7 @@ func TestLoad_ZssStcommonAbsentFromFolder_ReportedNonFatally(t *testing.T) {
 	}
 }
 
-func TestLoad_CnsStcommonNotInFolder_SilentlySkipped(t *testing.T) {
+func TestLoad_CnsStcommonNotInFolder_NoScriptAndReportedInStateErrors(t *testing.T) {
 	path := writeZssCharacter(t, "stcommon = common1.cns\n", nil)
 	c, err := Load(path)
 	if err != nil {
@@ -229,6 +242,9 @@ func TestLoad_CnsStcommonNotInFolder_SilentlySkipped(t *testing.T) {
 	}
 	if len(c.Scripts) != 0 {
 		t.Errorf("Scripts = %+v, want none", c.Scripts)
+	}
+	if len(c.StateErrors) != 1 || c.StateErrors[0].File != "common1.cns" || !strings.Contains(c.StateErrors[0].Error, "not found") {
+		t.Errorf("StateErrors = %+v, want common1.cns not found", c.StateErrors)
 	}
 }
 
@@ -320,9 +336,9 @@ func TestLoadBytes_EmptyCnsBytes_YieldsEmptyStateDefs(t *testing.T) {
 	}
 }
 
-func TestResolveScripts_EmptyStEntry_Skipped(t *testing.T) {
+func TestResolveStateFiles_EmptyStEntry_Skipped(t *testing.T) {
 	r := &fakeReader{files: map[string]string{"a.zss": zssFixtureText}}
-	got := resolveScripts(def.CharacterInfo{StateFiles: []string{"", "a.zss"}}, r.read)
+	got := scriptsOf(def.CharacterInfo{StateFiles: []string{"", "a.zss"}}, r.read)
 	if scriptFiles(got) != "a.zss" {
 		t.Errorf("files = %q, want only a.zss", scriptFiles(got))
 	}
@@ -331,17 +347,17 @@ func TestResolveScripts_EmptyStEntry_Skipped(t *testing.T) {
 	}
 }
 
-func TestResolveScripts_FallbackExistsButReadFails_ReportedAsError(t *testing.T) {
+func TestResolveStateFiles_FallbackExistsButReadFails_ReportedAsError(t *testing.T) {
 	r := &fakeReader{failing: map[string]bool{"x.cns.zss": true}}
-	got := resolveScripts(def.CharacterInfo{StateCommonFile: "x.cns"}, r.read)
+	got := scriptsOf(def.CharacterInfo{StateCommonFile: "x.cns"}, r.read)
 	if len(got) != 1 || got[0].File != "x.cns.zss" || !strings.Contains(got[0].Error, "disk exploded") {
 		t.Errorf("got %+v, want one x.cns.zss entry carrying the read error", got)
 	}
 }
 
-func TestResolveScripts_FallbackReadsEachFileOnce(t *testing.T) {
+func TestResolveStateFiles_FallbackReadsEachFileOnce(t *testing.T) {
 	r := &fakeReader{files: map[string]string{"c.cns.zss": zssFixtureText}}
-	resolveScripts(def.CharacterInfo{StateCommonFile: "c.cns"}, r.read)
+	scriptsOf(def.CharacterInfo{StateCommonFile: "c.cns"}, r.read)
 	if strings.Join(r.asked, ",") != "c.cns,c.cns.zss" {
 		t.Errorf("asked = %v, want each of c.cns and c.cns.zss read once", r.asked)
 	}

@@ -11,7 +11,7 @@ files. The root package (`character`) assembles them into a single
 
 ```mermaid
 graph TD
-    root["character (root package)<br/>Character struct<br/>+ ResolveSprite(frame)<br/>+ Load(defPath)<br/>+ SerializeDef/Air/Cns/Cmd/Zss"]
+    root["character (root package)<br/>Character struct<br/>+ ResolveSprite(frame)<br/>+ Load(defPath, searchDirs...), LoadFS, LoadBytes<br/>+ SerializeDef/Air/Cns/Cmd/Zss"]
     air["character/air<br/>Animation, Frame, ClsnBox<br/>+ Parse/Serialize(.air text)"]
     def["character/def<br/>CharacterInfo (data model)<br/>+ Parse/Serialize(.def text)"]
     sff["github.com/openkakutou/sff (external module)<br/>Sprite, SpriteGroup<br/>+ Load (.sff read, either version)<br/>+ ResolveSpritePixels"]
@@ -34,13 +34,13 @@ graph TD
     root -->|saves via Document/Serialize of| zss
 ```
 
-`character/zss` is not connected to any other package in the diagram: unlike `cmd`, it shares no syntax with `cns` (a `.zss` block header is its own shape, and its script body is kept fully opaque — see the package's own module doc). A character may use `.cns`, `.zss`, or both. The root package loads the `.zss` files the `.def` references (`st`, `stN`, `stcommon`) into `Character.Scripts`, choosing them by extension like Ikemen GO (see `.vibe/decisions/032-zss-scripts-wired-into-character-ikemen-file-selection.md`).
+`character/zss` is not connected to any other package in the diagram: unlike `cmd`, it shares no syntax with `cns` (a `.zss` block header is its own shape, and its script body is kept fully opaque — see the package's own module doc). A character may use `.cns`, `.zss`, or both. The root package loads the `.zss` files the `.def` references (`st`, `stN`, `stcommon`) into `Character.Scripts`, choosing them by extension like Ikemen GO (see `.vibe/decisions/032-zss-scripts-wired-into-character-ikemen-file-selection.md`), and merges every state file, `.cns` and `.zss` alike, into `Character.States` (see "State merge" below).
 
 ## Modules
 
 | Package | Responsibility | Status |
 |---|---|---|
-| `character` (root) | Assembles the sub-packages into a single `Character{}` struct, resolves an animation frame to its actual sprite (`ResolveSprite`), loads a full `Character` directly from a `.def` file path (`Load`), and saves an edited character back out per format (`SerializeDef`/`SerializeAir`/`SerializeCns`/`SerializeCmd`/`SerializeZss`) | `Animations []air.Animation`, `Sprites []sff.SpriteGroup`, `StateDefs []cns.StateDef`, and `Sounds []SoundGroup` all wired in, via a `.def`-driven top-level loader — completing the full read surface across all four text formats plus both binary asset formats; `SoundFile`/`Sounds` are optional (empty when absent, unlike the other three) — see `.vibe/decisions/029-sound-file-optional-when-absent-hard-error-once-referenced.md`; `character/cmd` is wired in as `Commands`/`CommandError` (a non-fatal load, see `.vibe/decisions/031-cmd-wired-into-character-non-fatal-error-field.md`); `character/zss` is wired in as `Scripts` (`[]ScriptFile`, one per referenced `.zss`, with a non-fatal per-file `Error`; `cns` may now be empty, see `.vibe/decisions/032-zss-scripts-wired-into-character-ikemen-file-selection.md`) as well as into the save functions; the write path (items 039, 061) is byte-exact to the original when nothing changed, a format-preserving `Document.SerializeEdited` (only changed lines rewritten) when edited, and a fresh `Serialize` only for an empty original — see `.vibe/decisions/028-wasm-save-path-per-format-diff-or-serialize.md` and `.vibe/decisions/033-format-preserving-edits-per-format-alignment.md` |
+| `character` (root) | Assembles the sub-packages into a single `Character{}` struct, resolves an animation frame to its actual sprite (`ResolveSprite`), loads a full `Character` directly from a `.def` file path (`Load`), and saves an edited character back out per format (`SerializeDef`/`SerializeAir`/`SerializeCns`/`SerializeCmd`/`SerializeZss`) | `Animations []air.Animation`, `Sprites []sff.SpriteGroup`, `StateDefs []cns.StateDef`, and `Sounds []SoundGroup` all wired in, via a `.def`-driven top-level loader — completing the full read surface across all four text formats plus both binary asset formats; `SoundFile`/`Sounds` are optional (empty when absent, unlike the other three) — see `.vibe/decisions/029-sound-file-optional-when-absent-hard-error-once-referenced.md`; `character/cmd` is wired in as `Commands`/`CommandError` (a non-fatal load, see `.vibe/decisions/031-cmd-wired-into-character-non-fatal-error-field.md`); `character/zss` is wired in as `Scripts` (`[]ScriptFile`, one per referenced `.zss`, with a non-fatal per-file `Error`; `cns` may now be empty, see `.vibe/decisions/032-zss-scripts-wired-into-character-ikemen-file-selection.md`) as well as into the save functions; every state file (`st`/`stN`, the `.cmd` states, `stcommon`) is merged into `States`, with unusable files in `StateErrors` (see `.vibe/decisions/035-merged-state-table-in-load.md`); the write path (items 039, 061) is byte-exact to the original when nothing changed, a format-preserving `Document.SerializeEdited` (only changed lines rewritten) when edited, and a fresh `Serialize` only for an empty original — see `.vibe/decisions/028-wasm-save-path-per-format-diff-or-serialize.md` and `.vibe/decisions/033-format-preserving-edits-per-format-alignment.md` |
 | `character/air` | MUGEN/Ikemen GO animation (`.air`) files: the `Animation`/`Frame`/`ClsnBox` data model, a parser that reads `.air` text into that model, a serializer that writes it back out, a `Document` type for comment-preserving round trips, and a `SpriteResolver` that resolves a `Frame`'s sprite reference against sprites loaded via `github.com/openkakutou/sff` | Data model + read path implemented; `Serialize` produces valid, re-readable output (not a byte-exact round-trip of an original file's formatting); `Document`/`ParseDocument` round-trip unmodified files byte-for-byte, comments included; `SpriteResolver` resolves every `Frame` reference to its `sff.Sprite`, or a descriptive error for a missing one, regardless of `.sff` version |
 | `character/def` | Character definition (`.def`) files — the entry point referencing the other formats: the `CharacterInfo` data model, a text parser (`Parse`), a serializer (`Serialize`), and a `Document` type for comment-preserving round trips | Data model and read+write cycle implemented (`CharacterInfo`; `Parse` reads `[Info]`/`[Files]` text into it, skipping unrecognized sections; `Serialize` writes it back out to valid, re-readable text; `Document`/`ParseDocument` round-trip unmodified files byte-for-byte, comments and unrecognized sections included); wired into the root `Character` struct via `character.Load` |
 | `character/cns` | Combat logic / state machine (`.cns`, text) files: the `StateDef`/`Controller` data model, a text parser (`Parse`) that reads `[Statedef N]`/`[State ...]` blocks into it, keeping trigger conditions and parameters as unevaluated data (and, for `StateDef`'s own numeric and boolean header fields, an unevaluated-expression fallback via `HeaderExprs`), a serializer (`Serialize`) that writes it back out, and a `Document` type for comment-preserving round trips | Data model and read+write cycle implemented; unrecognized sections are skipped by `Parse` rather than aborting the read, matching `def.Parse`'s tolerance; a `[State ...]` header's content is unconstrained (no state number required, matching real-world files) since `Parse` never stores it; `Document`/`ParseDocument` round-trip unmodified files byte-for-byte, comments and unrelated sections included; wired into the root `Character` struct via `character.Load` |
@@ -160,7 +160,7 @@ explicit header), so `cmd.Parse` synthesizes it before delegating. See
 
 `Character` composes `air.Animation`/`sff.SpriteGroup` values — either
 supplied directly by a caller who already loaded them, or read from disk by
-the root package's own `Load(path string) (*Character, error)`. `Load` opens
+the root package's own `Load(path string, searchDirs ...string) (*Character, error)`. `Load` opens
 the `.def` file at `path`, parses it with `def.Parse`, resolves the
 `.air`/`.sff` paths it references against the directory containing `path`
 itself (matching real MUGEN/Ikemen character folder layout), and reads each
@@ -175,6 +175,45 @@ pieces and exposes convenient entry points on/around `Character`. Only the
 are reachable from `Character` — no write-only, format-preservation type
 (e.g. `air.Document`) is exposed. See
 [`.vibe/decisions/010-def-loader-assembles-character-from-referenced-files.md`](../.vibe/decisions/010-def-loader-assembles-character-from-referenced-files.md).
+
+## State merge
+
+Besides `StateDefs` (the `.def` `cns` entry alone), `Load`, `LoadFS` and
+`LoadBytes` build `Character.States`: every state the character runs, in
+one table, merged the way Ikemen GO compiles them. One function,
+`resolveStateFiles` (`load_zss.go`), selects and parses the state files for
+all three entry points; only the way a file is read is injected: the
+character folder then each of `searchDirs` for `Load`/`LoadFS`, the
+`stateFiles` map for `LoadBytes`. `mergeStates` (`merge_states.go`) then
+combines the parsed files.
+
+```mermaid
+flowchart TD
+    def["def.Parse<br/>[Files] st, stN, stcommon"] --> entry["each state file entry,<br/>in merge order"]
+    cmdf[".cmd file<br/>cmd.CommandFile.RealStates"] --> merge
+    entry --> read["read: character folder, then searchDirs<br/>(LoadBytes: stateFiles map)"]
+    read -->|".zss entry"| zss["zss.Parse"]
+    read -->|"other entry"| cns["cns.Parse"]
+    read -->|"not found: try &lt;entry&gt;.zss"| zss
+    zss --> scripts["Character.Scripts"]
+    zss --> merge["mergeStates<br/>st/stN, then .cmd, then stcommon"]
+    cns --> merge
+    read -->|"found nowhere / unreadable / unparseable"| errs["Character.StateErrors"]
+    merge --> states["Character.States<br/>State{Number, Parts}"]
+    merge -->|"unkeyable or repeated .zss state"| errs
+```
+
+The diagram shows one load's state files from the `.def` to the two
+`Character` fields they fill. The merge order is the `st`/`stN` files (by
+key number, `st` counting as 0), then the `.cmd` file's states from its
+first real `[Statedef ` header on, then `stcommon`. A state number `>= 0`
+keeps its first definition; a negative state gets one part per defining
+file, in `.zss` always and in `.cns` only for an Ikemen GO character
+(reading the first two dotted numbers of its `ikemenversion` in order, one is not 0 before any is unreadable). Each part names its file and holds either a
+`cns.StateDef` or a `zss.Block`, so a `-1` split across a `.cns` and a
+`.zss` keeps both, with their sources. A file that cannot be used is left
+out and reported; it never fails the load. See
+[`.vibe/decisions/035-merged-state-table-in-load.md`](../.vibe/decisions/035-merged-state-table-in-load.md).
 
 ## A parsing design decision worth knowing
 

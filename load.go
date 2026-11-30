@@ -22,7 +22,13 @@ import (
 // fully populated Character: its identifying info, its referenced
 // animations (.air), its referenced sprites (.sff, either on-disk version),
 // its referenced combat logic (.cns, optional when states come from .zss),
-// and its .zss state scripts (st, stN, stcommon; Character.Scripts).
+// its .zss state scripts (st, stN, stcommon; Character.Scripts) and the
+// merged table of every state file it runs (Character.States, see
+// .vibe/decisions/035). A state file (st, stN, the .zss fallback, stcommon)
+// that is not in the character folder is looked up in each of searchDirs in
+// turn, the role of Ikemen GO's motif and data folders: that is where the
+// engine's common1.cns is found. A state file found nowhere, or unparseable,
+// does not fail the load: it is reported in Character.StateErrors.
 // Referenced file paths are resolved relative to the directory containing path itself, matching
 // CharacterInfo's own documented convention and real MUGEN/Ikemen character
 // folder layout.
@@ -37,8 +43,8 @@ import (
 // list file (Ikemen GO's "movelist" keys), reported in its Movelists entry's
 // Error. See
 // .vibe/decisions/010-def-loader-assembles-character-from-referenced-files.md.
-func Load(path string) (*Character, error) {
-	return loadFrom(osFiles{}, path, filepath.Dir(path))
+func Load(path string, searchDirs ...string) (*Character, error) {
+	return loadFrom(osFiles{}, path, filepath.Dir(path), searchDirs)
 }
 
 // LoadFS does what Load does for a .def stored in fsys instead of on disk:
@@ -47,15 +53,16 @@ func Load(path string) (*Character, error) {
 // relative to the .def's directory, with Windows backslashes accepted and
 // the case-insensitive per-component fallback of backlog item 050. A
 // reference that leaves the root of fsys (a leading "..") is reported as a
-// missing file. Errors follow Load's. See backlog item 084.
-func LoadFS(fsys fs.FS, name string) (*Character, error) {
-	return loadFrom(fsFiles{fsys}, name, path.Dir(name))
+// missing file. searchDirs are slash-separated folders inside fsys, searched
+// like Load's. Errors follow Load's. See backlog item 084.
+func LoadFS(fsys fs.FS, name string, searchDirs ...string) (*Character, error) {
+	return loadFrom(fsFiles{fsys}, name, path.Dir(name), searchDirs)
 }
 
 // loadFrom is the single implementation behind Load and LoadFS: files gives
 // access to the .def at defPath and to everything it references, resolved
-// against dir.
-func loadFrom(files fileAccess, defPath, dir string) (*Character, error) {
+// against dir, and every state file also in searchDirs when it is not in dir.
+func loadFrom(files fileAccess, defPath, dir string, searchDirs []string) (*Character, error) {
 	path := defPath
 	f, err := files.open(path)
 	if err != nil {
@@ -94,21 +101,16 @@ func loadFrom(files fileAccess, defPath, dir string) (*Character, error) {
 		}
 	}
 
-	scripts := resolveScripts(info, func(entry string) ([]byte, error) {
-		f, err := src.open(entry)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		return io.ReadAll(f)
-	})
-
 	sounds, err := loadSounds(src, info.SoundFile)
 	if err != nil {
 		return nil, err
 	}
 
 	commands, commandErr := loadCommands(src, info.CommandFile)
+
+	scripts, states, stateErrs := resolveStateFiles(info, commands, func(entry string) ([]byte, error) {
+		return readStateFile(files, append([]string{dir}, searchDirs...), entry)
+	})
 
 	movelists := resolveMovelists(info.Movelists, func(file string) ([]byte, error) {
 		f, err := src.open(file)
@@ -132,6 +134,8 @@ func loadFrom(files fileAccess, defPath, dir string) (*Character, error) {
 		StateFiles:      info.StateFiles,
 		StateCommonFile: info.StateCommonFile,
 		Scripts:         scripts,
+		States:          states,
+		StateErrors:     stateErrs,
 		Palettes:        info.Palettes,
 		Animations:      animations,
 		Sprites:         sprites,
@@ -332,6 +336,29 @@ func loadSprites(src source, referenced string) ([]sff.SpriteGroup, error) {
 		return nil, fmt.Errorf("character: loading sprite file %q: %w", path, err)
 	}
 	return sprites, nil
+}
+
+// readStateFile returns the content of a state file entry, looked up in each
+// of dirs in turn (the character folder first, then the caller's folders),
+// with the usual case-insensitive resolution. A file found nowhere reports
+// the first folder's not-found error; any other error stops the search.
+func readStateFile(files fileAccess, dirs []string, entry string) ([]byte, error) {
+	var notFound error
+	for _, dir := range dirs {
+		f, err := source{files: files, dir: dir}.open(entry)
+		if errors.Is(err, fs.ErrNotExist) {
+			if notFound == nil {
+				notFound = err
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return io.ReadAll(f)
+	}
+	return nil, notFound
 }
 
 // loadStateDefs opens and parses the .cns file the reference points to.

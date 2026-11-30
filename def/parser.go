@@ -20,6 +20,38 @@ var stateFileKeyPattern = regexp.MustCompile(`(?i)^st(\d*)$`)
 // CharacterInfo.Palettes, capturing the palette number.
 var paletteKeyPattern = regexp.MustCompile(`(?i)^pal(\d+)$`)
 
+// stateFileNumber returns the sort number of a state file key ("st" is 0,
+// like "st0": Ikemen GO compiler.go:8595-8601) and whether this is the first
+// occurrence of the key, which it records in seen, case-insensitively. Ikemen
+// GO keeps only the first value of a duplicated [Files] key (common.go:1085-1088,
+// commit 54d4148a), so a later duplicate is ignored.
+func stateFileNumber(key string, seen map[string]bool) (number int, first bool) {
+	lower := strings.ToLower(key)
+	if seen[lower] {
+		return 0, false
+	}
+	seen[lower] = true
+	if m := stateFileKeyPattern.FindStringSubmatch(key); m[1] != "" {
+		number, _ = strconv.Atoi(m[1])
+	}
+	return number, true
+}
+
+// firstOfKey reports whether this is the first occurrence of a key the
+// parser reads in a section, recording it in seen. Ikemen GO keeps only the
+// first value of any duplicated key of a section (IniSection,
+// common.go:1079-1088, commit 54d4148a), for [Info] (char.go reads name,
+// author, mugenversion, ikemenversion through that map) and [Files]
+// (char.go:4279-4290) alike.
+func firstOfKey(seen map[string]bool, section, key string) bool {
+	id := section + "." + strings.ToLower(key)
+	if seen[id] {
+		return false
+	}
+	seen[id] = true
+	return true
+}
+
 // Parse reads MUGEN/Ikemen GO .def character definition text from r and
 // returns the CharacterInfo it describes.
 //
@@ -29,9 +61,9 @@ var paletteKeyPattern = regexp.MustCompile(`(?i)^pal(\d+)$`)
 // .vibe/decisions/009-def-parse-ignores-unknown-sections.md. Within a known
 // section, an unrecognized key is likewise ignored. Comment lines (';',
 // whole-line or trailing) are stripped before parsing. Values may optionally
-// be wrapped in double quotes, which are removed. StateFiles are ordered
-// with "st" first, then by numeric suffix; Palettes by numeric suffix; ties
-// keep file order (per CharacterInfo's documented field order). An empty
+// be wrapped in double quotes, which are removed. StateFiles are ordered by
+// numeric suffix, "st" counting as 0; for every key read from [Info] and
+// [Files] only the first value of a duplicated key is kept; Palettes by numeric suffix; ties keep file order (per CharacterInfo's documented field order). An empty
 // input returns a zero-value CharacterInfo and a nil error. A malformed section
 // header still returns a descriptive error naming the offending line, as
 // does a reader that fails outright. A content line inside a known section
@@ -50,6 +82,9 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 	}
 	var palettes []paletteEntry
 	var stateFiles []paletteEntry
+	seenStateKeys := map[string]bool{}
+	seenKeys := map[string]bool{}
+	seenSections := map[string]bool{}
 	var movelists []MovelistRef
 
 	lineNumber := 0
@@ -65,6 +100,9 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 				return CharacterInfo{}, fmt.Errorf("def: line %d: malformed section header %q", lineNumber, line)
 			}
 			currentSection = strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+			if isRepeatedKnownSection(seenSections, currentSection) {
+				currentSection = ""
+			}
 			continue
 		}
 
@@ -85,7 +123,11 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 
 		switch currentSection {
 		case "info":
-			switch strings.ToLower(key) {
+			lowerKey := strings.ToLower(key)
+			if !firstOfKey(seenKeys, currentSection, lowerKey) {
+				continue
+			}
+			switch lowerKey {
 			case "name":
 				info.Name = value
 			case "author":
@@ -96,6 +138,9 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 				info.IkemenVersion = value
 			}
 		case "files":
+			if !stateFileKeyPattern.MatchString(key) && !firstOfKey(seenKeys, currentSection, key) {
+				continue
+			}
 			switch {
 			case strings.EqualFold(key, "sprite"):
 				info.SpriteFile = value
@@ -110,12 +155,10 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 			case strings.EqualFold(key, "stcommon"):
 				info.StateCommonFile = value
 			case stateFileKeyPattern.MatchString(key):
-				// "st" has no number: it sorts before every "stN" (number -1).
-				number := -1
-				if m := stateFileKeyPattern.FindStringSubmatch(key); m[1] != "" {
-					number, _ = strconv.Atoi(m[1])
+				number, first := stateFileNumber(key, seenStateKeys)
+				if first {
+					stateFiles = append(stateFiles, paletteEntry{number: number, path: value})
 				}
-				stateFiles = append(stateFiles, paletteEntry{number: number, path: value})
 			case paletteKeyPattern.MatchString(key):
 				m := paletteKeyPattern.FindStringSubmatch(key)
 				number, _ := strconv.Atoi(m[1])
@@ -227,4 +270,16 @@ func unquote(s string) string {
 		return s[1 : len(s)-1]
 	}
 	return s
+}
+
+// isRepeatedKnownSection reports whether section is an "info" or "files"
+// section already seen, recording it otherwise. Ikemen GO reads only the first
+// of each (compiler.go:8580-8593).
+func isRepeatedKnownSection(seen map[string]bool, section string) bool {
+	if section != "info" && section != "files" {
+		return false
+	}
+	repeated := seen[section]
+	seen[section] = true
+	return repeated
 }

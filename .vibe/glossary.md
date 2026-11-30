@@ -76,6 +76,11 @@ A reusable, named block of Lua-like script logic, defined by a `.zss [Function N
 _Sources: `zss/script.go`, `zss/parser.go`_
 
 ## Common state file
-The state file a character's `.def` names with `stcommon` (usually the engine's shared `common1.cns`), holding the default states every character relies on. Loaded after the character's own state files; when it is not a `.zss` and is absent from the character folder, it is skipped silently.
+The state file a character's `.def` names with `stcommon` (usually the engine's shared `common1.cns`), holding the default states every character relies on. Loaded last, after the character's own state files and its `.cmd` states, so the character's own definitions win; when it is not in the character folder it is looked up in the caller's search folders (the engine's data folder), and when found nowhere it is reported as a state error rather than failing the load.
 **Do not confuse with:** State, a single mode of behavior rather than the file that holds default ones.
-_Sources: `def/character_info.go`, `def/parser.go`, `load_zss.go`, `.vibe/decisions/032-zss-scripts-wired-into-character-ikemen-file-selection.md`_
+_Sources: `def/character_info.go`, `def/parser.go`, `load.go`, `load_zss.go`, `.vibe/decisions/032-zss-scripts-wired-into-character-ikemen-file-selection.md`, `.vibe/decisions/035-merged-state-table-in-load.md`_
+
+## Merged state table
+Every state a character runs, gathered from all its state files the way Ikemen GO compiles them: the `st`/`stN` files, then the `.cmd` file's states, then the common state file, `.cns` and `.zss` alike. Each State number appears once, with one part per file that defines it: a non-negative State keeps only its first definition, while a negative (always-running) State accumulates one part per file (in `.cns` only for an Ikemen GO character). A state file that cannot be found or parsed is left out and reported, without failing the load.
+**Do not confuse with:** the constants `.cns` (`.def` `cns` entry), whose states are kept apart as the character's state definitions and are not part of this table; State, a single entry of the table.
+_Sources: `merge_states.go`, `load_zss.go`, `character.go`, `.vibe/decisions/035-merged-state-table-in-load.md`_

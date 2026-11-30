@@ -54,6 +54,8 @@ This project is in early-stage development. Shipped so far:
 - A character's input command (`.cmd`) file is now loaded along with the rest of the character, natively and via the WebAssembly build (as an optional extra input) — a missing or malformed command file never stops the character from loading, it just comes back without commands and a message saying what went wrong
 - A character's sound effects are now decoded and loaded too, both natively and via the WebAssembly build — every sound is grouped and numbered the same way a character's combat logic already addresses it, ready to be played back; a character with no sound file loads normally with no sounds, while a sound file that is declared but missing or broken is still caught with a clear error
 - A character's Ikemen GO state scripts (`.zss`) are now loaded along with the rest of the character, natively and via the WebAssembly build (as an optional extra input) — they are picked out the way Ikemen GO does it, can sit alongside `.cns` files, and a missing or malformed script never stops the character from loading; a character without a constants file now loads too
+- A loaded character now carries the full table of states it will run, built the way Ikemen GO builds it, natively and via the WebAssembly build — its state files in order (`.cns` and `.zss` alike), then the states of its command file, then its common state file; the first definition of a state wins, negative states add up across files the way Ikemen GO does it, and each state names the file it comes from. A state file that cannot be found or read never stops the load: it is listed with the reason. Loading can be given extra folders to look in, such as the game's folder holding the shared common states
+- A character definition with a key written twice, or with a second `[Info]` or `[Files]` section, is read the way Ikemen GO reads it — the first value of a key and the first section of each kind — and saving an edited definition changes those same lines; removing a state file also removes its ignored repeats so it does not come back
 - Saving an edited character file (`.def`, `.air`, `.cns`, `.cmd` or `.zss`) rewrites only what was changed — comments, blank lines, section order and formatting of everything else stay as they were, so a one-value edit is a one-line diff; added items land right after the previous one, removed items take the comments just above them, and Ikemen GO extra frame values (scale, angle) survive an edit of that frame — checked against about 4,300 real community files
 - An animation file with a negative or absurdly large collision-box count no longer hangs or crashes the load
 <!-- vibe:end:features -->
@@ -651,7 +653,7 @@ func main() {
 }
 ```
 
-Load a full character directly from its `.def` file with `character.Load` — this reads the `.def`, resolves and reads its referenced `.air`/`.sff`/`.cns` files, and hands you back a ready-to-use `Character`:
+Load a full character directly from its `.def` file with `character.Load` — this reads the `.def`, resolves and reads its referenced `.air`/`.sff`/`.cns` files, and hands you back a ready-to-use `Character`. Any extra folders you pass are searched for state files not found next to the `.def`, typically the game folder holding the engine's `common1.cns` (`character.LoadFS(fsys, name, folders...)` does the same from an `io/fs` file system):
 
 ```go
 package main
@@ -663,13 +665,17 @@ import (
 )
 
 func main() {
-	c, err := character.Load("kfm.def")
+	c, err := character.Load("chars/kfm/kfm.def", "data")
 	if err != nil {
 		// e.g. the .def file, or a file it references, is missing or unreadable.
 		panic(err)
 	}
 
-	fmt.Printf("%s: %d animations, %d sprite groups, %d states, %d sound groups\n", c.Name, len(c.Animations), len(c.Sprites), len(c.StateDefs), len(c.Sounds))
+	fmt.Printf("%s: %d animations, %d sprite groups, %d states, %d sound groups\n", c.Name, len(c.Animations), len(c.Sprites), len(c.States), len(c.Sounds))
+	for _, e := range c.StateErrors {
+		// a state file that could not be found, read or parsed; the load still succeeded
+		fmt.Printf("state file %s skipped: %s\n", e.File, e.Error)
+	}
 
 	for _, frame := range c.Animations[0].Frames {
 		sprite, err := c.ResolveSprite(frame)
@@ -907,7 +913,19 @@ func main() {
 
 Write a `Script` back out to `.zss` text with `zss.Serialize`, or use `zss.ParseDocument`/`Document.Serialize` instead to load a `.zss` file and save it back out unchanged (no data edits) — the same `Parse`/`Serialize` vs. `ParseDocument`/`Document.Serialize` split every other format in this library follows.
 
-You rarely need to parse these files by hand: `character.Load` already reads a character's `.cmd` file into `Commands` and the `.zss` scripts its `.def` declares into `Scripts`, each with its own error message if that file is missing or malformed.
+You rarely need to parse these files by hand: `character.Load` already reads a character's `.cmd` file into `Commands` and the `.zss` scripts its `.def` declares into `Scripts`, each with its own error message if that file is missing or malformed. It also merges every state file (`st`, `stN`, the `.cmd` states, `stcommon`; `.cns` and `.zss` alike) into `States`, one entry per state number with one part per file that defines it:
+
+```go
+for _, s := range c.States {
+	for _, part := range s.Parts {
+		if part.CNS != nil {
+			fmt.Printf("state %d from %s: %d controllers\n", s.Number, part.File, len(part.CNS.Controllers))
+		} else {
+			fmt.Printf("state %d from %s: .zss script\n", s.Number, part.File)
+		}
+	}
+}
+```
 
 ### Loading a character in a web browser (WebAssembly)
 

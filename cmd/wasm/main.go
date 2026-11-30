@@ -50,7 +50,7 @@ func main() {
 }
 
 // load is
-// OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes[, sndBytes[, cmdBytes[, zssFiles[, movelistFiles]]]])
+// OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes[, sndBytes[, cmdBytes[, stateFiles[, movelistFiles]]]])
 // as seen from JS: each argument is a Uint8Array (or any JS value
 // js.CopyBytesToGo accepts), holding that file's raw bytes. sndBytes is
 // optional — omitting it, or passing null/undefined, means "no sound data",
@@ -59,15 +59,16 @@ func main() {
 // unchanged. cmdBytes is optional the same way (null/undefined = no .cmd);
 // a malformed one does not fail the load: the character JSON carries empty
 // "commands" and a non-empty "commandError" (see .vibe/decisions/031).
-// zssFiles is optional too (null/undefined = none): a JS object mapping each
-// .zss entry of the .def ([Files] st, stN, stcommon, as written there) to its
-// Uint8Array; a declared .zss left out is reported in that entry of the
-// character JSON's "scripts", not as a load failure (see
-// .vibe/decisions/032). For a non-.zss entry (e.g. "stcommon = common1.cns")
-// that is not found, Ikemen GO's fallback loads "<entry>.zss": supply that
-// script under the key "<entry>.zss" (e.g. "common1.cns.zss"), matching its
-// on-disk name. Keying it under the entry itself ("common1.cns") means "that
-// .cns file exists" and it is not read as zss.
+// stateFiles is optional too (null/undefined = none): a JS object mapping each
+// state file entry of the .def ([Files] st, stN, stcommon, as written there,
+// .cns or .zss) to its Uint8Array. They are merged into the character JSON's
+// "states" the way Ikemen GO compiles them (see .vibe/decisions/035); supply
+// stcommon's bytes (usually the engine's common1.cns) under its entry text. A
+// declared file left out, or that does not parse, is reported in the character
+// JSON's "stateErrors" (and in its "scripts" entry for a .zss), not as a load
+// failure (see .vibe/decisions/032). For a non-.zss entry that is not
+// supplied, Ikemen GO's fallback loads "<entry>.zss": supply that script under
+// the key "<entry>.zss" (e.g. "common1.cns.zss"), matching its on-disk name.
 // movelistFiles is optional the same way: a JS object mapping each move list
 // file the .def declares ("movelist", "movelistN", as written there) to its
 // Uint8Array; a declared file left out is reported in that entry of the
@@ -86,7 +87,7 @@ func load(this js.Value, args []js.Value) any {
 	}()
 
 	if len(args) < 4 {
-		return result(nil, fmt.Errorf("OpenKakutouCharacter.load: expected at least 4 arguments (defBytes, airBytes, sffBytes, cnsBytes[, sndBytes[, cmdBytes[, zssFiles[, movelistFiles]]]]), got %d", len(args)))
+		return result(nil, fmt.Errorf("OpenKakutouCharacter.load: expected at least 4 arguments (defBytes, airBytes, sffBytes, cnsBytes[, sndBytes[, cmdBytes[, stateFiles[, movelistFiles]]]]), got %d", len(args)))
 	}
 
 	defBytes, err := bytesFromJS(args[0])
@@ -122,23 +123,23 @@ func load(this js.Value, args []js.Value) any {
 		}
 	}
 
-	var zssFiles map[string][]byte
+	var stateFiles map[string][]byte
 	if len(args) >= 7 && !args[6].IsNull() && !args[6].IsUndefined() {
-		zssFiles, err = zssFilesFromJS(args[6])
+		stateFiles, err = filesFromJS(args[6])
 		if err != nil {
-			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: zssFiles: %w", err))
+			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: stateFiles: %w", err))
 		}
 	}
 
 	var movelistFiles map[string][]byte
 	if len(args) >= 8 && !args[7].IsNull() && !args[7].IsUndefined() {
-		movelistFiles, err = zssFilesFromJS(args[7])
+		movelistFiles, err = filesFromJS(args[7])
 		if err != nil {
 			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: movelistFiles: %w", err))
 		}
 	}
 
-	c, err := character.LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes, zssFiles, movelistFiles)
+	c, err := character.LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes, stateFiles, movelistFiles)
 	if err != nil {
 		return result(nil, err)
 	}
@@ -151,12 +152,12 @@ func load(this js.Value, args []js.Value) any {
 	return result(data, nil)
 }
 
-// zssFilesFromJS (also used for the move list files) converts a JS object mapping .def entry text to a
+// filesFromJS (for the state files and the move list files) converts a JS object mapping .def entry text to a
 // Uint8Array into a Go map, returning a descriptive error if v is not an
 // object or one of its values is not a byte array.
-func zssFilesFromJS(v js.Value) (files map[string][]byte, err error) {
+func filesFromJS(v js.Value) (files map[string][]byte, err error) {
 	if v.Type() != js.TypeObject {
-		return nil, fmt.Errorf("expected an object mapping .zss entries to byte arrays, got %v", v)
+		return nil, fmt.Errorf("expected an object mapping .def entries to byte arrays, got %v", v)
 	}
 	keys := js.Global().Get("Object").Call("keys", v)
 	files = make(map[string][]byte, keys.Length())
