@@ -269,15 +269,14 @@ and error paths — the closest thing to `go test` this file has, since
 node cmd/wasm/smoke.mjs [path/to/character.wasm]  # defaults to ./character.wasm
 ```
 
-## Release pipeline
+## Continuous integration and release pipeline
 
-`.github/workflows/release.yml` runs on every pushed tag matching
-`v[0-9]*.[0-9]*.[0-9]*` (e.g. `v1.2.3`). It builds and tests the module
-normally first (`go build ./...`, `go test ./...`, `go vet ./...`) — nothing
-is published if any of those fail — then builds `character.wasm`, copies
-the matching `wasm_exec.js`, runs `cmd/wasm/smoke.mjs` against the build (a
-failing smoke test also blocks publishing) and publishes both as assets on that tag's GitHub
-Release under stable, predictable names. `wasm_exec.js` is
+`.github/workflows/verify.yml` is the one check of a commit: `gofmt`, `go build ./...`, `go vet ./...`, `go test ./...`, the `character.wasm` build and `cmd/wasm/smoke.mjs` against it. Two workflows call it, so they cannot check different things:
+
+- `.github/workflows/ci.yml` runs it on every push to any branch and every pull request; a failing step marks the commit or pull request red.
+- `.github/workflows/release.yml` runs it on every pushed tag matching `v[0-9]*.[0-9]*.[0-9]*` (e.g. `v1.2.3`), and publishes only once it passed: it then builds `character.wasm`, copies the matching `wasm_exec.js` and publishes both as assets on that tag's GitHub Release under stable, predictable names.
+
+Actions are pinned to a commit SHA, as in `web-ui-kit`. `wasm_exec.js` is
 Go-version-specific glue; the workflow always builds and copies it from the
 same Go toolchain install that produced the `.wasm`, so the two published
 files are guaranteed to be a matched pair — a consumer should always fetch

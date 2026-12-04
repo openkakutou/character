@@ -9,27 +9,24 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+
   release:
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Check out code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-
-      - name: Build
-        run: go build ./...
-
-      - name: Test
-        run: go test ./...
-
-      - name: Vet
-        run: go vet ./...
 
       - name: Build WASM module
         run: GOOS=js GOARCH=wasm go build -o character.wasm ./cmd/wasm
@@ -37,11 +34,8 @@ jobs:
       - name: Copy wasm_exec.js glue
         run: cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" wasm_exec.js
 
-      - name: Smoke test WASM module
-        run: node cmd/wasm/smoke.mjs character.wasm
-
       - name: Publish release assets
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           files: |
             character.wasm

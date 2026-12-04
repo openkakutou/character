@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Every push and pull request is now checked (formatting, build, vet, tests, the WebAssembly build and its smoke test), so a regression shows on the commit instead of at release time; a release publishes only after the same check passed.
+
 ## [0.24.0] - 2026-11-30
 
 ### Added
