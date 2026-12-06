@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 depends_on: [069]
 ---
 # Sample 3D character fixture: an improved Quaternius character
@@ -25,3 +25,6 @@ The whole fixture (Quaternius base + our additions) is released **CC0**, so it s
 - [ ] Every action listed above exists, including the `common1.cns` get-hit set
 - [ ] Parses with item 070's parser and is used by its tests
 - [ ] Fixture size documented and kept small (unused clips stripped)
+
+## Notes
+- 2026-12-07, blocked: Blender 4.0.2 is installed, but its glTF importer and exporter need `numpy`, which the system Python 3.12 lacks (`ModuleNotFoundError: No module named 'numpy'` in `io_scene_gltf2`), and pip is absent. Unblock with `sudo apt install python3-numpy`. Base chosen: Quaternius Universal Animation Library [Standard] (CC0), `https://opengameart.org/sites/default/files/universal_animation_librarystandard.zip`, sha256 `18ff1a7215f4852b320203e8aaf02a1578b5c8eef9027fbaedfcedc7b85a3ac2` (one 53-bone rig, 13 744 tris, 46 clips). UAL2 uses a different rig and is not mixed in.
