@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 3D characters: the `.def` `model` key and the `.air` `Pose3D:` frames are read and written, alongside sprite frames in the same action. A `.def` with a `model` no longer needs a `sprite` entry. A malformed `Pose3D:` line is reported as an error.
+
 ## [0.25.0] - 2026-12-04
 
 ### Added

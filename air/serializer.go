@@ -76,11 +76,19 @@ func writeClsnBoxes(w io.Writer, declType string, boxes []ClsnBox) error {
 	return nil
 }
 
-// writeFrameLine writes a single frame line: "Group,Image, X,Y, Time[,
+// writeFrameLine writes a single frame line ("Pose3D: Clip, Tick, Time" for
+// a 3D frame), else: "Group,Image, X,Y, Time[,
 // Flip, Blend]". The Flip and Blend fields are only written when at least
 // one of them is set, mirroring Parse's treatment of a missing field as
 // the zero value.
 func writeFrameLine(w io.Writer, frame Frame) error {
+	if frame.Pose != nil {
+		if err := validatePose(frame); err != nil {
+			return fmt.Errorf("invalid Pose3D frame: %w", err)
+		}
+		_, err := fmt.Fprintf(w, "Pose3D: %s, %d, %d\n", frame.Pose.Clip, frame.Pose.Tick, frame.Time)
+		return err
+	}
 	if frame.Flip == FlipNone && frame.Blend == "" {
 		_, err := fmt.Fprintf(w, "%d,%d, %d,%d, %d\n", frame.Group, frame.Image, frame.X, frame.Y, frame.Time)
 		return err

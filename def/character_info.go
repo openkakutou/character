@@ -34,6 +34,11 @@ type CharacterInfo struct {
 	// SpriteFile is the path to this character's sprite sheet (.sff) file
 	// (.def [Files] "sprite").
 	SpriteFile string `json:"spriteFile"`
+	// Model is the path to this character's 3D model (.glb) (.def [Files]
+	// "model", OpenKakutou 3D extension, see docs/3d-character-extension.md),
+	// "" for a sprite character. It is only recorded, never opened here. When
+	// it is set, SpriteFile may be empty.
+	Model string `json:"model"`
 	// AnimationFile is the path to this character's animation (.air) file
 	// (.def [Files] "anim").
 	AnimationFile string `json:"animationFile"`

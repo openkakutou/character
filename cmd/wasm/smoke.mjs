@@ -474,6 +474,32 @@ assert(Array.isArray(character?.movelists) && character.movelists.length === 0, 
 const movelistBadArgResult = globalThis.OpenKakutouCharacter.load(movelistDefBytes, airBytes, sffBytes, cnsBytes, null, null, null, 42);
 assert(movelistBadArgResult.character === null && typeof movelistBadArgResult.error === "string", "malformed movelistFiles argument returns an error");
 
+// 3D character: a .def with model and no sprite, an .air mixing Pose3D and sprite frames, no .sff.
+const model3dDef = toUint8Array("testdata/char3d/hero.def");
+const model3dAir = toUint8Array("testdata/char3d/hero.air");
+const model3dResult = globalThis.OpenKakutouCharacter.load(model3dDef, model3dAir, new Uint8Array(0), new Uint8Array(0));
+assert(model3dResult.error === null, `load of a 3D character (no sff) reports no error (got: ${model3dResult.error})`);
+const character3d = JSON.parse(model3dResult.character ?? "null");
+assert(character3d?.model === "hero.glb", `3D character model is "hero.glb" (got: ${character3d?.model})`);
+const frames3d = character3d?.animations?.[0]?.frames ?? [];
+assert(frames3d[0]?.pose?.clip === "kick_light" && frames3d[0]?.pose?.tick === 0 && frames3d[0]?.time === 2, "a Pose3D frame exposes pose {clip, tick} and time");
+assert(frames3d[3]?.pose === undefined && frames3d[3]?.group === 0, "a sprite frame of the same action has no pose");
+const save3dNoEdits = globalThis.OpenKakutouCharacter.saveAir(model3dAir, JSON.stringify(character3d.animations));
+assert(
+	save3dNoEdits.error === null && new TextDecoder().decode(save3dNoEdits.bytes) === new TextDecoder().decode(model3dAir),
+	"saveAir (3D, no edits) is byte-identical to the original .air",
+);
+const edited3d = JSON.parse(JSON.stringify(character3d.animations));
+edited3d[0].frames[1].pose.tick = 6;
+const save3dEdited = globalThis.OpenKakutouCharacter.saveAir(model3dAir, JSON.stringify(edited3d));
+assert(
+	save3dEdited.error === null && new TextDecoder().decode(save3dEdited.bytes).includes("Pose3D: kick_light, 6, 3\n"),
+	"saveAir (3D, edited pose) writes the edited Pose3D line",
+);
+edited3d[0].frames[1].pose.clip = "a;b";
+const save3dInvalid = globalThis.OpenKakutouCharacter.saveAir(model3dAir, JSON.stringify(edited3d));
+assert(save3dInvalid.bytes === null && typeof save3dInvalid.error === "string", "saveAir (3D, invalid clip) returns an error");
+
 // The module must still respond correctly after the save* calls above too.
 const afterSaveResult = globalThis.OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes);
 assert(afterSaveResult.error === null, "module still works after the save* calls");

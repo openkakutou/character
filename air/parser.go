@@ -220,6 +220,16 @@ func Parse(r io.Reader) ([]Animation, error) {
 			continue
 		}
 
+		if isPoseLine(line) {
+			frame, err := parsePoseLine(line)
+			if err != nil {
+				return nil, fmt.Errorf("air: line %d: %w", i+1, err)
+			}
+			frame.Clsn1, frame.Clsn2, pendingClsn1, pendingClsn2 = resolveClsn(defaultClsn1, defaultClsn2, pendingClsn1, pendingClsn2)
+			current.Frames = append(current.Frames, frame)
+			continue
+		}
+
 		// Ikemen GO reads a frame only from a line starting with a digit or
 		// '-' and skips any other (anim.go:45-60); a frame line it cannot
 		// read is reported but not fatal there, and skipped here.
@@ -231,23 +241,98 @@ func Parse(r io.Reader) ([]Animation, error) {
 			continue
 		}
 
-		if pendingClsn1 != nil {
-			frame.Clsn1 = pendingClsn1
-			pendingClsn1 = nil
-		} else if defaultClsn1 != nil {
-			frame.Clsn1 = defaultClsn1
-		}
-		if pendingClsn2 != nil {
-			frame.Clsn2 = pendingClsn2
-			pendingClsn2 = nil
-		} else if defaultClsn2 != nil {
-			frame.Clsn2 = defaultClsn2
-		}
+		frame.Clsn1, frame.Clsn2, pendingClsn1, pendingClsn2 = resolveClsn(defaultClsn1, defaultClsn2, pendingClsn1, pendingClsn2)
 
 		current.Frames = append(current.Frames, frame)
 	}
 
 	return resolveCopyActions(animations, copyOf), nil
+}
+
+// resolveClsn returns the boxes of the frame being appended: a pending bare
+// block wins over the Default one, and is consumed (the returned pending
+// values are nil).
+func resolveClsn(default1, default2, pending1, pending2 []ClsnBox) (clsn1, clsn2, rest1, rest2 []ClsnBox) {
+	clsn1 = default1
+	if pending1 != nil {
+		clsn1 = pending1
+	}
+	clsn2 = default2
+	if pending2 != nil {
+		clsn2 = pending2
+	}
+	return clsn1, clsn2, nil, nil
+}
+
+// poseKeyword is the keyword of a 3D frame line.
+const poseKeyword = "pose3d"
+
+// isPoseLine reports whether line (comment-stripped) is a 3D frame line:
+// the Pose3D keyword, case-insensitive, then optional blanks and a colon.
+func isPoseLine(line string) bool {
+	if len(line) < len(poseKeyword) || !strings.EqualFold(line[:len(poseKeyword)], poseKeyword) {
+		return false
+	}
+	rest := strings.TrimSpace(line[len(poseKeyword):])
+	return strings.HasPrefix(rest, ":")
+}
+
+// parsePoseLine parses "Pose3D: clip, tick, duration" (docs/3d-character-extension.md
+// section 2). Unlike sprite frame lines, an invalid 3D line is an error.
+func parsePoseLine(line string) (Frame, error) {
+	rest := strings.TrimSpace(line[len(poseKeyword):])
+	rest = strings.TrimPrefix(rest, ":")
+	fields := strings.Split(rest, ",")
+	if len(fields) != 3 {
+		return Frame{}, fmt.Errorf("malformed Pose3D line %q: expected 3 comma-separated fields (clip, tick, duration), got %d", line, len(fields))
+	}
+	clip := strings.TrimSpace(fields[0])
+	tick, err := strconv.Atoi(strings.TrimSpace(fields[1]))
+	if err != nil {
+		return Frame{}, fmt.Errorf("malformed Pose3D line %q: invalid tick", line)
+	}
+	duration, err := strconv.Atoi(strings.TrimSpace(fields[2]))
+	if err != nil {
+		return Frame{}, fmt.Errorf("malformed Pose3D line %q: invalid duration", line)
+	}
+	frame := Frame{Group: -1, Image: -1, Time: duration, Pose: &Pose3D{Clip: clip, Tick: tick}}
+	if err := validatePose(frame); err != nil {
+		return Frame{}, fmt.Errorf("malformed Pose3D line %q: %w", line, err)
+	}
+	return frame, nil
+}
+
+// validatePose checks the rules of a 3D frame (docs/3d-character-extension.md
+// section 2) shared by the parser and the writer: a non-empty clip with no
+// comma, no ';' and no surrounding blanks, a tick of at least 0, and a
+// duration of at least 1 or -1.
+func validatePose(frame Frame) error {
+	clip := frame.Pose.Clip
+	if clip == "" {
+		return fmt.Errorf("empty clip")
+	}
+	if strings.ContainsAny(clip, ",;") || clip != strings.TrimSpace(clip) {
+		return fmt.Errorf("clip %q must not contain ',' or ';' nor start or end with blanks", clip)
+	}
+	if frame.Pose.Tick < 0 {
+		return fmt.Errorf("negative tick")
+	}
+	if frame.Time == 0 || frame.Time < -1 {
+		return fmt.Errorf("duration must be at least 1, or -1")
+	}
+	return nil
+}
+
+// copyFrames returns a copy of frames that shares no Pose with it.
+func copyFrames(frames []Frame) []Frame {
+	out := slices.Clone(frames)
+	for i := range out {
+		if out[i].Pose != nil {
+			pose := *out[i].Pose
+			out[i].Pose = &pose
+		}
+	}
+	return out
 }
 
 // copyChainLimit is how many Copy Action links Ikemen GO follows.
@@ -283,7 +368,7 @@ func resolveCopyActions(animations []Animation, copyOf map[int]int) []Animation 
 				target = next
 				continue
 			}
-			animations[idx].Frames = slices.Clone(animations[ti].Frames)
+			animations[idx].Frames = copyFrames(animations[ti].Frames)
 			animations[idx].LoopStart = animations[ti].LoopStart
 			resolved = true
 			break

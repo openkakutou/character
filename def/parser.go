@@ -144,6 +144,8 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 			switch {
 			case strings.EqualFold(key, "sprite"):
 				info.SpriteFile = value
+			case strings.EqualFold(key, "model"):
+				info.Model = value
 			case strings.EqualFold(key, "anim"):
 				info.AnimationFile = value
 			case strings.EqualFold(key, "sound"):

@@ -1,0 +1,12 @@
+; 3D character fixture: Pose3D frames mixed with a sprite frame
+[Begin Action 200]
+Clsn2Default: 1
+ Clsn2[0] = -12, 0, 12, -70
+Clsn1: 1
+ Clsn1[0] = 8, -62, 46, -48
+Pose3D: kick_light, 0, 2
+Pose3D: kick_light, 2, 3
+pose3d : kick_light , 5 , 4   ; keyword case and blanks are free
+0,1, 0,0, 3         ; sprite frame: a spark drawn from the character's .sff
+Loopstart
+Pose3D: kick_light, 9, -1

@@ -77,9 +77,13 @@ func LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte
 		return nil, fmt.Errorf("character: parsing animation bytes: %w", err)
 	}
 
-	sprites, err := sff.Load(bytes.NewReader(sffBytes))
-	if err != nil {
-		return nil, fmt.Errorf("character: loading sprite bytes: %w", err)
+	// A 3D character (model set) may have no sprite sheet at all.
+	var sprites []sff.SpriteGroup
+	if len(sffBytes) > 0 || info.Model == "" {
+		sprites, err = sff.Load(bytes.NewReader(sffBytes))
+		if err != nil {
+			return nil, fmt.Errorf("character: loading sprite bytes: %w", err)
+		}
 	}
 
 	stateDefs, err := cns.Parse(bytes.NewReader(cnsBytes))
@@ -135,6 +139,7 @@ func LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte
 		MugenVersion:    info.MugenVersion,
 		IkemenVersion:   info.IkemenVersion,
 		SpriteFile:      info.SpriteFile,
+		Model:           info.Model,
 		AnimationFile:   info.AnimationFile,
 		SoundFile:       info.SoundFile,
 		CommandFile:     info.CommandFile,

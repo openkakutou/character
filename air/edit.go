@@ -156,7 +156,14 @@ func indexSource(source []byte) []actionSpan {
 func frameEqual(a, b Frame) bool {
 	return a.Group == b.Group && a.Image == b.Image && a.X == b.X && a.Y == b.Y &&
 		a.Time == b.Time && a.Flip == b.Flip && a.Blend == b.Blend &&
-		slices.Equal(a.Clsn1, b.Clsn1) && slices.Equal(a.Clsn2, b.Clsn2)
+		slices.Equal(a.Clsn1, b.Clsn1) && slices.Equal(a.Clsn2, b.Clsn2) && poseEqual(a.Pose, b.Pose)
+}
+
+func poseEqual(a, b *Pose3D) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func animationEqual(a, b Animation) bool {
@@ -233,7 +240,10 @@ func (d *Document) SerializeEdited(w io.Writer, animations []Animation) error {
 	if slices.EqualFunc(base, animations, animationEqual) {
 		out = d.source
 	} else {
-		out = d.applyEdits(base, animations)
+		out, err = d.applyEdits(base, animations)
+		if err != nil {
+			return err
+		}
 	}
 	if _, err := w.Write(out); err != nil {
 		return fmt.Errorf("air: writing edited document: %w", err)
@@ -421,9 +431,9 @@ func (v *editEnv) defaultBetween(from, to int) bool {
 // patchAction computes in-place edits turning action old into nu. It
 // reports false when the change is ambiguous and the action must be
 // regenerated instead.
-func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, bool) {
+func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, bool, error) {
 	if sp.ambiguous || len(sp.frames) != len(old.Frames) {
-		return nil, false
+		return nil, false, nil
 	}
 	var edits []textEdit
 
@@ -464,7 +474,7 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 	}
 	if !markerStays {
 		if len(old.Frames) != len(nu.Frames) || nu.LoopStart > len(nu.Frames) {
-			return nil, false
+			return nil, false, nil
 		}
 		if sp.loopLine >= 0 {
 			edits = append(edits, textEdit{v.off(sp.loopLine), v.off(sp.loopLine + 1), ""})
@@ -494,7 +504,7 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 				// not apply to a frame placed above it, so regenerate; upgrade by
 				// computing the defaults in effect at the insertion line.
 				if v.defaultBetween(sp.loopLine, sp.frames[0].line) {
-					return nil, false
+					return nil, false, nil
 				}
 				first = sp.loopLine // stay above the marker that precedes the old first frame
 			}
@@ -511,7 +521,9 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 				}
 			}
 			var fb bytes.Buffer
-			_ = writeFrameLine(&fb, f)
+			if err := writeFrameLine(&fb, f); err != nil {
+				return nil, false, err
+			}
 			text += strings.TrimSuffix(fb.String(), "\n") + v.eol
 		}
 		edits = append(edits, textEdit{at, at, text})
@@ -535,7 +547,17 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 		fs := sp.frames[p[0]]
 		if !frameLineEqual(o, n) {
 			head, tail := splitTail(v.lines[fs.line])
-			edits = append(edits, textEdit{v.off(fs.line), v.off(fs.line + 1), patchFrameFields(head, o, n) + tail})
+			text := patchFrameFields(head, o, n)
+			if o.Pose != nil || n.Pose != nil {
+				// A 3D line has other fields than a sprite line: rewrite it
+				// whole in canonical form, keeping its trailing comment.
+				var fb bytes.Buffer
+				if err := writeFrameLine(&fb, n); err != nil {
+					return nil, false, err
+				}
+				text = strings.TrimSuffix(fb.String(), "\n")
+			}
+			edits = append(edits, textEdit{v.off(fs.line), v.off(fs.line + 1), text + tail})
 		}
 		for t, name := range [2]string{"Clsn1", "Clsn2"} {
 			oldB, newB := frameBoxes(o, t), frameBoxes(n, t)
@@ -547,7 +569,7 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 			case blk == nil && len(fs.def[t]) > 0:
 				// shortcut: boxes inherited from a Clsn*Default change as a
 				// regeneration of the action, upgrade by splitting the default.
-				return nil, false
+				return nil, false, nil
 			case blk == nil:
 				at := v.off(fs.line)
 				edits = append(edits, textEdit{at, at, v.blockText(name, newB, fs.def[t])})
@@ -560,7 +582,7 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 					head, tail := splitTail(v.lines[ln])
 					eq := strings.IndexByte(head, '=')
 					if eq < 0 {
-						return nil, false
+						return nil, false, nil
 					}
 					after := head[eq+1:]
 					space := after[:len(after)-len(strings.TrimLeft(after, " \t"))]
@@ -581,10 +603,10 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 			}
 		}
 	}
-	return edits, true
+	return edits, true, nil
 }
 
-func (d *Document) applyEdits(base, edited []Animation) []byte {
+func (d *Document) applyEdits(base, edited []Animation) ([]byte, error) {
 	lines := splitLines(d.source)
 	offsets := make([]int, len(lines)+1)
 	for i, l := range lines {
@@ -595,9 +617,17 @@ func (d *Document) applyEdits(base, edited []Animation) []byte {
 
 	// actionText is Serialize's text for one action, without a trailing
 	// line ending, using the file's line ending.
+	// The first error (an invalid 3D frame) is kept in firstErr and stops
+	// the edit; after it, actionText returns "".
+	var firstErr error
 	actionText := func(a Animation) string {
 		var buf bytes.Buffer
-		_ = Serialize(&buf, []Animation{a}) // writing to a bytes.Buffer cannot fail
+		if err := Serialize(&buf, []Animation{a}); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			return ""
+		}
 		text := strings.TrimRight(buf.String(), "\n")
 		return strings.ReplaceAll(text, "\n", eol)
 	}
@@ -608,7 +638,14 @@ func (d *Document) applyEdits(base, edited []Animation) []byte {
 		if animationEqual(old, nu) {
 			return
 		}
-		if patch, ok := env.patchAction(sp, old, nu); ok {
+		patch, ok, err := env.patchAction(sp, old, nu)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			return
+		}
+		if ok {
 			edits = append(edits, patch...)
 			return
 		}
@@ -643,6 +680,10 @@ func (d *Document) applyEdits(base, edited []Animation) []byte {
 		edits = append(edits, textEdit{offset, offset, sb.String()})
 	}
 
+	if firstErr != nil {
+		return nil, firstErr
+	}
+
 	sort.SliceStable(edits, func(i, j int) bool {
 		if edits[i].start != edits[j].start {
 			return edits[i].start < edits[j].start
@@ -657,5 +698,5 @@ func (d *Document) applyEdits(base, edited []Animation) []byte {
 		pos = e.end
 	}
 	out.Write(d.source[pos:])
-	return out.Bytes()
+	return out.Bytes(), nil
 }

@@ -105,8 +105,11 @@ Both Ikemen GO and the existing `air` parser read a frame line as
   Verified by reading the source above (commit
   `54d4148a728153c2097a0fb899a06812b2d3e193`); not run.
 - **MUGEN 1.0/1.1**: no separate check. Ikemen GO is the verification reference (roadmap decision `038`), and an OpenKakutou-only extension has no MUGEN behavior to match: its only requirement is being strictly additive.
-- **This repository's `air` parser** currently rejects a `Pose3D` line (it
-  expects five fields). Teaching it the line is backlog item 070.
+- **This repository's `air` parser** reads and writes the `Pose3D` line
+  (backlog item 070): a 3D frame is a `Frame` with a `Pose` (clip and tick),
+  `Time` as its duration, `Group` and `Image` of -1 (blank for sprite
+  consumers) and its Clsn boxes resolved like any frame. A malformed
+  `Pose3D` line is a parse error, unlike a malformed sprite frame line.
 
 Consequence for a sprite-only engine: a 3D action has fewer frames (the
 `Pose3D` ones are skipped), which is acceptable since such a character is not

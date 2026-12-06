@@ -6,6 +6,7 @@
 | Name | string | Character's display name (.def `[Info]` "name") |
 | Author | string | Character's author/creator (.def `[Info]` "author") |
 | SpriteFile | string | Path to the .sff sprite sheet (.def `[Files]` "sprite") |
+| Model | string | Path to the 3D model `.glb` (.def `[Files]` "model", OpenKakutou 3D extension, item 070); recorded only, never opened. When set, `sprite` is optional |
 | AnimationFile | string | Path to the .air animation file (.def `[Files]` "anim") |
 | SoundFile | string | Path to the .snd sound file (.def `[Files]` "sound") |
 | CommandFile | string | Path to the .cmd command input file (.def `[Files]` "cmd") |
@@ -34,6 +35,7 @@ Defined in: `def/document.go`
 | Name | string | Populated from `CharacterInfo.Name` |
 | Author | string | Populated from `CharacterInfo.Author`; empty when the `.def` doesn't set it |
 | SpriteFile | string | Populated from `CharacterInfo.SpriteFile`; metadata only — not used to locate `Sprites` |
+| Model | string | Populated from `CharacterInfo.Model`; a `.def` with a model and no sprite loads with no sprites |
 | AnimationFile | string | Populated from `CharacterInfo.AnimationFile`; metadata only — not used to locate `Animations` |
 | SoundFile | string | Populated from `CharacterInfo.SoundFile` |
 | CommandFile | string | Populated from `CharacterInfo.CommandFile` |
@@ -142,6 +144,7 @@ Defined in: `air/animation.go`
 | Blend | BlendMode | Blending mode token (e.g. additive, subtractive); zero value means normal blending |
 | Clsn1 | []ClsnBox | Attack collision boxes active on this frame, already resolved from any `Clsn1Default` |
 | Clsn2 | []ClsnBox | Vulnerability collision boxes active on this frame, already resolved from any `Clsn2Default` |
+| Pose | *Pose3D | Set on a 3D pose frame (`.air` `Pose3D: <clip>, <tick>, <duration>` line, item 070): `Clip` (glTF animation name) and `Tick`; `Time` holds the duration, Group/Image are -1 so sprite consumers see a blank frame, Clsn resolved as for sprite frames. Nil on a sprite frame |
 
 `json:"..."`-tagged (`group`, `image`, `x`, `y`, `time`, `flip`, `blend`, `clsn1`, `clsn2`).
 

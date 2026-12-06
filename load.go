@@ -86,9 +86,13 @@ func loadFrom(files fileAccess, defPath, dir string, searchDirs []string) (*Char
 		return nil, err
 	}
 
-	sprites, err := loadSprites(src, info.SpriteFile)
-	if err != nil {
-		return nil, err
+	// A 3D character (model set) may have no sprite sheet at all.
+	var sprites []sff.SpriteGroup
+	if info.SpriteFile != "" || info.Model == "" {
+		sprites, err = loadSprites(src, info.SpriteFile)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// Ikemen GO reads constants only when cns is set, and a character may
@@ -127,6 +131,7 @@ func loadFrom(files fileAccess, defPath, dir string, searchDirs []string) (*Char
 		MugenVersion:    info.MugenVersion,
 		IkemenVersion:   info.IkemenVersion,
 		SpriteFile:      info.SpriteFile,
+		Model:           info.Model,
 		AnimationFile:   info.AnimationFile,
 		SoundFile:       info.SoundFile,
 		CommandFile:     info.CommandFile,
@@ -164,7 +169,7 @@ func loadFrom(files fileAccess, defPath, dir string, searchDirs []string) (*Char
 // error further down the load path.
 // See backlog item 051.
 func validateFilesSection(path string, info def.CharacterInfo) error {
-	if info.AnimationFile != "" || info.SpriteFile != "" || info.ConstantsFile != "" {
+	if info.AnimationFile != "" || info.SpriteFile != "" || info.Model != "" || info.ConstantsFile != "" {
 		return nil
 	}
 	return fmt.Errorf("character: %q doesn't look like a character definition: no [Files] section (or it has no recognized entries)", path)

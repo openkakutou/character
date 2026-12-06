@@ -1,0 +1,8 @@
+; 3D character fixture (docs/3d-character-extension.md)
+[Info]
+name = "Hero3D"
+author = "OpenKakutou"
+
+[Files]
+model = hero.glb     ; glTF binary, never opened by character
+anim = hero.air

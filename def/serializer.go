@@ -62,6 +62,7 @@ func writeFilesSection(w io.Writer, info CharacterInfo) error {
 		value string
 	}{
 		{"sprite", info.SpriteFile},
+		{"model", info.Model},
 		{"anim", info.AnimationFile},
 		{"sound", info.SoundFile},
 		{"cmd", info.CommandFile},

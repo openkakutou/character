@@ -35,7 +35,10 @@ type Character struct {
 	// LoadBytes does not use them to locate the animations/sprites/state
 	// defs it was handed directly as byte buffers, and Load already
 	// resolved them against the filesystem before returning.
-	SpriteFile    string `json:"spriteFile"`
+	SpriteFile string `json:"spriteFile"`
+	// Model is the 3D model (.glb) path from the .def [Files] "model" key,
+	// "" for a sprite character (see def.CharacterInfo). Never opened here.
+	Model         string `json:"model"`
 	AnimationFile string `json:"animationFile"`
 	SoundFile     string `json:"soundFile"`
 	CommandFile   string `json:"commandFile"`

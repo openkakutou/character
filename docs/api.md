@@ -12,6 +12,7 @@ type Character struct {
     Name          string
     Author        string
     SpriteFile    string
+    Model         string
     AnimationFile string
     SoundFile     string
     CommandFile   string
@@ -344,6 +345,9 @@ Reads MUGEN/Ikemen GO `.air` animation text from `r` and returns the
 Covers:
 - `[Begin Action N]` headers
 - Frame lines (`Group,Image, X,Y, Time[, Flip][, Blend]`)
+- 3D frame lines (`Pose3D: clip, tick, duration`, see
+  [`3d-character-extension.md`](3d-character-extension.md)); unlike a sprite
+  frame line, a malformed one makes `Parse` return an error
 - `Clsn1Default:` / `Clsn2Default:` declarations (apply to every frame of
   the action that doesn't declare its own boxes)
 - Bare `Clsn1:` / `Clsn2:` declarations (apply to the single next frame
@@ -444,6 +448,13 @@ type Frame struct {
     Blend BlendMode
     Clsn1 []ClsnBox // attack boxes active on this frame, already resolved
     Clsn2 []ClsnBox // vulnerability boxes active on this frame, already resolved
+    Pose  *Pose3D   // 3D frame ("Pose3D: clip, tick, duration"), nil for a sprite frame
+}
+
+// A 3D frame is blank (Group = Image = -1) with Time as its duration.
+type Pose3D struct {
+    Clip string
+    Tick int
 }
 
 func (f Frame) IsBlank() bool
@@ -585,6 +596,7 @@ type CharacterInfo struct {
     Name          string   // display name
     Author        string
     SpriteFile    string   // path to the .sff sprite sheet
+    Model         string   // path to the 3D model (.glb), "" for a sprite character; makes sprite optional
     AnimationFile string   // path to the .air animation file
     SoundFile     string   // path to the .snd sound file
     CommandFile   string   // path to the .cmd command input file

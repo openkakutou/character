@@ -61,6 +61,18 @@ type Frame struct {
 	Blend BlendMode `json:"blend"`
 	Clsn1 []ClsnBox `json:"clsn1"`
 	Clsn2 []ClsnBox `json:"clsn2"`
+	// Pose is set on an OpenKakutou 3D frame ("Pose3D:" line, see
+	// docs/3d-character-extension.md) and nil on a sprite frame. A 3D frame
+	// has Group and Image of -1 (so it is blank for every sprite consumer),
+	// X, Y, Flip and Blend zero, and Time and Clsn1/Clsn2 as a sprite frame.
+	Pose *Pose3D `json:"pose,omitempty"`
+}
+
+// Pose3D is the 3D part of a frame: the glTF animation clip of the
+// character's model and the position in it, in game ticks (1/60 s).
+type Pose3D struct {
+	Clip string `json:"clip"`
+	Tick int    `json:"tick"`
 }
 
 // IsBlank reports whether frame uses the ".air" "no sprite shown" sentinel:

@@ -126,7 +126,7 @@ func indexSource(source []byte) sourceLayout {
 	return l
 }
 
-var scalarFileKeys = map[string]bool{"sprite": true, "anim": true, "sound": true, "cmd": true, "cns": true, "stcommon": true}
+var scalarFileKeys = map[string]bool{"sprite": true, "model": true, "anim": true, "sound": true, "cmd": true, "cns": true, "stcommon": true}
 
 func cloneInfo(i CharacterInfo) CharacterInfo {
 	i.StateFiles = append([]string(nil), i.StateFiles...)
@@ -146,6 +146,7 @@ var scalarFields = []scalarField{
 	{"info", "name", func(i *CharacterInfo) *string { return &i.Name }},
 	{"info", "author", func(i *CharacterInfo) *string { return &i.Author }},
 	{"files", "sprite", func(i *CharacterInfo) *string { return &i.SpriteFile }},
+	{"files", "model", func(i *CharacterInfo) *string { return &i.Model }},
 	{"files", "anim", func(i *CharacterInfo) *string { return &i.AnimationFile }},
 	{"files", "sound", func(i *CharacterInfo) *string { return &i.SoundFile }},
 	{"files", "cmd", func(i *CharacterInfo) *string { return &i.CommandFile }},
