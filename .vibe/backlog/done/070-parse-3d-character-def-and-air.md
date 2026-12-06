@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 depends_on: [069]
 ---
 # Parse and write the 3D character `.def` key and `.air` 3D frames
@@ -10,8 +10,8 @@ Implement, as pure data, the `.def` `model` key and the `.air` 3D frames specifi
 🔒 MUST: existing MUGEN/Ikemen GO characters parse and save exactly as before (byte-exact unmodified save).
 
 ## Acceptance Criteria
-- [ ] `model` is exposed and round-trips through save
-- [ ] Sprite and 3D frames coexist in one action; both expose duration and Clsn the same way to consumers (`engine` needs no change)
-- [ ] Unmodified save of a 3D character is byte-exact
-- [ ] WASM exposes the new fields
-- [ ] The existing real-world fixture suite still passes unchanged
+- [x] `model` is exposed and round-trips through save
+- [x] Sprite and 3D frames coexist in one action; both expose duration and Clsn the same way to consumers (`engine` needs no change)
+- [x] Unmodified save of a 3D character is byte-exact
+- [x] WASM exposes the new fields
+- [x] The existing real-world fixture suite still passes unchanged
