@@ -1,5 +1,5 @@
 ---
-status: in_progress
+status: done
 depends_on: [069]
 ---
 # Sample 3D character fixture: an improved Quaternius character
@@ -19,12 +19,12 @@ Reproducibility: the Blender source (`.blend`) and a headless export script (`bl
 The whole fixture (Quaternius base + our additions) is released **CC0**, so it stays single-licensed and `character-editor`, `character-viewer-web` and `game` can vendor it freely for their own tests (pinned to a `character` version, as for WASM per roadmap decisions `016`/`025`).
 
 ## Acceptance Criteria
-- [ ] Fixture committed under a `testdata/` folder, with `CREDITS` naming each Quaternius pack and its CC0 license, and stating our additions are CC0
-- [ ] `.blend` source and export script committed; running the script regenerates the `.glb`
-- [ ] `.glb` declares `OPENKAKUTOU_character` and at least two `KHR_materials_variants` (palettes)
-- [ ] Every action listed above exists, including the `common1.cns` get-hit set
-- [ ] Parses with item 070's parser and is used by its tests
-- [ ] Fixture size documented and kept small (unused clips stripped)
+- [x] Fixture committed under a `testdata/` folder, with `CREDITS` naming each Quaternius pack and its CC0 license, and stating our additions are CC0
+- [x] `.blend` source and export script committed; running the script regenerates the `.glb`
+- [x] `.glb` declares `OPENKAKUTOU_character` and at least two `KHR_materials_variants` (palettes)
+- [x] Every action listed above exists, including the `common1.cns` get-hit set
+- [x] Parses with item 070's parser and is used by its tests
+- [x] Fixture size documented and kept small (unused clips stripped)
 
 ## Notes
 - 2026-12-07, was blocked (resolved: numpy installed, Blender sees numpy 1.26.4): Blender 4.0.2 is installed, but its glTF importer and exporter need `numpy`, which the system Python 3.12 lacks (`ModuleNotFoundError: No module named 'numpy'` in `io_scene_gltf2`), and pip is absent. Unblock with `sudo apt install python3-numpy`. Base chosen: Quaternius Universal Animation Library [Standard] (CC0), `https://opengameart.org/sites/default/files/universal_animation_librarystandard.zip`, sha256 `18ff1a7215f4852b320203e8aaf02a1578b5c8eef9027fbaedfcedc7b85a3ac2` (one 53-bone rig, 13 744 tris, 46 clips). UAL2 uses a different rig and is not mixed in.

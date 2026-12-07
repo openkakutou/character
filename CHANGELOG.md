@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-07
+
 ### Added
 
 - A sample 3D character, "Mannequin", for apps to test against: a rigged model with every standard action of the 3D character specification, two palettes, and its own attacks. It is free to use and redistribute (CC0), and its Blender source and export script are included so the model can be regenerated.
@@ -301,7 +303,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `.sff` v1 sprites can now have their actual decoded pixel data resolved through the same public API as their palette, so a caller can get a sprite's real image, not just its dimensions; validated against real, unmodified MUGEN/Ikemen character files rather than only hand-built test data, which surfaced and fixed two long-standing decoding inaccuracies for real files — a sprite whose stored "linked sprite" reference points at itself or a later sprite now correctly falls back to its own image instead of misreading unrelated data, and a sprite's own color palette is now located correctly for every real file layout, not just the common case; a sprite with a corrupted or nonsensical declared size now falls back to a blank placeholder image instead of risking a crash
 - A character (name, animations, sprites, combat logic) can now be loaded directly in a web browser, no local Go installation required: tagging a new release automatically publishes a downloadable WebAssembly build of the library alongside the small glue file it needs to run
 
-[Unreleased]: https://github.com/openkakutou/character/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/openkakutou/character/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/openkakutou/character/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/openkakutou/character/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/openkakutou/character/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/openkakutou/character/compare/v0.23.2...v0.24.0
