@@ -70,6 +70,14 @@ type CharacterInfo struct {
 	// Index, with "movelist" before "movelist0", then in file order. MUGEN
 	// has no move list: it is empty for a MUGEN character.
 	Movelists []MovelistRef `json:"movelists"`
+	// IntroStoryboard and EndingStoryboard are the paths of the storyboard
+	// files the character plays before and after its arcade run (.def
+	// [Arcade] "intro.storyboard" and "ending.storyboard"), as written with
+	// the surrounding double quotes removed, "" when not declared. Only the
+	// first [Arcade] section is read (src/system.go:5642-5652, getText
+	// src/common.go:1305-1316, commit 54d4148a728153c2097a0fb899a06812b2d3e193).
+	IntroStoryboard  string `json:"introStoryboard,omitempty"`
+	EndingStoryboard string `json:"endingStoryboard,omitempty"`
 }
 
 // MovelistRef is one move list declaration of a .def [Files] section: the

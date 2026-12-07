@@ -148,3 +148,24 @@ func TestParseDocument_MovelistKeys_SerializeReproducesSourceByteForByte(t *test
 		t.Fatalf("round trip differs:\n got %q\nwant %q", out.String(), src)
 	}
 }
+
+func TestParseDocument_ArcadeSection_SerializeReproducesSourceByteForByte(t *testing.T) {
+	src := "[Files]\r\nsprite = a.sff\r\n[Arcade]\r\nintro.storyboard = \"intro.def\" ; hi\r\nending.storyboard=end.def\r\n"
+	doc, err := ParseDocument(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if doc.Info.IntroStoryboard != "intro.def" || doc.Info.EndingStoryboard != "end.def" {
+		t.Fatalf("storyboards not read: %#v", doc.Info)
+	}
+	var plain, edited bytes.Buffer
+	if err := doc.Serialize(&plain); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := doc.SerializeEdited(&edited, doc.Info); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if plain.String() != src || edited.String() != src {
+		t.Fatalf("round trip differs:\n plain %q\nedited %q\n  want %q", plain.String(), edited.String(), src)
+	}
+}

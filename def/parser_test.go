@@ -449,3 +449,56 @@ func TestParse_SecondInfoSection_IsIgnored(t *testing.T) {
 		t.Errorf("Name = %q, IkemenVersion = %q, want A and empty", info.Name, info.IkemenVersion)
 	}
 }
+
+// The [Arcade] storyboard keys are read like Ikemen GO's getText
+// (src/system.go:5642-5652, src/common.go:1305-1316 at commit 54d4148a): the
+// first [Arcade] section only, surrounding double quotes removed, a ';'
+// comment cut, the key matched case-insensitively.
+func TestParse_ArcadeSection_ExposesStoryboardsWithoutQuotes(t *testing.T) {
+	src := `[Arcade]
+Intro.Storyboard = "intro.def" ; played first
+ending.storyboard = end/ending.def
+`
+	info, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if info.IntroStoryboard != "intro.def" {
+		t.Errorf("IntroStoryboard = %q, want %q", info.IntroStoryboard, "intro.def")
+	}
+	if info.EndingStoryboard != "end/ending.def" {
+		t.Errorf("EndingStoryboard = %q, want %q", info.EndingStoryboard, "end/ending.def")
+	}
+}
+
+func TestParse_SecondArcadeSection_IsIgnored(t *testing.T) {
+	src := "[Arcade]\nintro.storyboard = first.def\n[Arcade]\nintro.storyboard = second.def\nending.storyboard = second_end.def\n"
+	info, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if info.IntroStoryboard != "first.def" || info.EndingStoryboard != "" {
+		t.Errorf("got intro %q ending %q, want first.def and empty", info.IntroStoryboard, info.EndingStoryboard)
+	}
+}
+
+func TestParse_DuplicateArcadeKey_FirstWins(t *testing.T) {
+	src := "[Arcade]\nintro.storyboard = a.def\nintro.storyboard = b.def\n"
+	info, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if info.IntroStoryboard != "a.def" {
+		t.Errorf("IntroStoryboard = %q, want a.def", info.IntroStoryboard)
+	}
+}
+
+func TestParse_EmptyArcadeStoryboard_DeclaresNone(t *testing.T) {
+	info, err := Parse(strings.NewReader("[Arcade]\nintro.storyboard =\nending.storyboard = \"\"\n"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if info.IntroStoryboard != "" || info.EndingStoryboard != "" {
+		t.Errorf("got intro %q ending %q, want both empty", info.IntroStoryboard, info.EndingStoryboard)
+	}
+}

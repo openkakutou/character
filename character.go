@@ -91,6 +91,12 @@ type Character struct {
 	// text or its non-fatal Error. It is empty for a MUGEN character, which
 	// has no move list.
 	Movelists []Movelist `json:"movelists"`
+	// Intro and Ending are the storyboards the .def [Arcade] section names
+	// ("intro.storyboard", "ending.storyboard"), nil when it names none.
+	// Only Load and LoadFS fill them: LoadBytes has no file access and
+	// leaves them nil. See .vibe/decisions/036.
+	Intro  *StoryboardFile `json:"intro,omitempty"`
+	Ending *StoryboardFile `json:"ending,omitempty"`
 }
 
 // ResolveSprite returns the Sprite that frame's (Group, Image) reference

@@ -20,7 +20,7 @@ import (
 // clean for a minimal CharacterInfo. StateCommonFile is written as "stcommon"
 // between the cns and st entries. StateFiles are written as "st", "st1",
 // "st2", ... in slice order; Palettes are written as "pal1", "pal2", ... in
-// slice order; Movelists are written last, each under its own Key. Parse reconstructs both lists from the numeric suffix, so
+// slice order; Movelists are written last of [Files], each under its own Key; an "[Arcade]" section follows with the storyboards, only when one is declared. Parse reconstructs both lists from the numeric suffix, so
 // this numbering always round-trips regardless of the exact key chosen.
 func Serialize(w io.Writer, info CharacterInfo) error {
 	if err := writeInfoSection(w, info); err != nil {
@@ -28,6 +28,33 @@ func Serialize(w io.Writer, info CharacterInfo) error {
 	}
 	if err := writeFilesSection(w, info); err != nil {
 		return err
+	}
+	return writeArcadeSection(w, info)
+}
+
+// writeArcadeSection writes the "[Arcade]" section holding the storyboards,
+// only when the character declares one.
+func writeArcadeSection(w io.Writer, info CharacterInfo) error {
+	if info.IntroStoryboard == "" && info.EndingStoryboard == "" {
+		return nil
+	}
+	if _, err := fmt.Fprintf(w, "\n[Arcade]\n"); err != nil {
+		return fmt.Errorf("def: writing [Arcade] header: %w", err)
+	}
+	fields := []struct {
+		key   string
+		value string
+	}{
+		{"intro.storyboard", info.IntroStoryboard},
+		{"ending.storyboard", info.EndingStoryboard},
+	}
+	for _, f := range fields {
+		if f.value == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%s = %s\n", f.key, f.value); err != nil {
+			return fmt.Errorf("def: writing %s: %w", f.key, err)
+		}
 	}
 	return nil
 }

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A character's intro and ending storyboards (the `[Arcade]` `intro.storyboard` and `ending.storyboard` keys of its `.def`) are read and returned by `Load` and `LoadFS` as `Intro` and `Ending`: scenes, fades, layers, sounds, music, the storyboard's own animations, and the sprites and sounds it uses, with the defaults Ikemen GO applies. The storyboard path is looked up in the character's folder, like the other files. A storyboard that cannot be read is reported without stopping the load. Saving a `.def` keeps and writes the `[Arcade]` section.
+
 ## [0.27.0] - 2026-12-07
 
 ### Added

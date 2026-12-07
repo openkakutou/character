@@ -55,7 +55,7 @@ func firstOfKey(seen map[string]bool, section, key string) bool {
 // Parse reads MUGEN/Ikemen GO .def character definition text from r and
 // returns the CharacterInfo it describes.
 //
-// Only the "[Info]" and "[Files]" sections (matched case-insensitively) are
+// Only the "[Info]", "[Files]" and "[Arcade]" sections (matched case-insensitively) are
 // recognized; any other section's lines are skipped without validation, and
 // parsing continues into the next known section rather than aborting — see
 // .vibe/decisions/009-def-parse-ignores-unknown-sections.md. Within a known
@@ -106,7 +106,7 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 			continue
 		}
 
-		if currentSection != "info" && currentSection != "files" {
+		if !isParsedSection(currentSection) {
 			// Content of an unrecognized section has no place in
 			// CharacterInfo; skip it without validation.
 			continue
@@ -122,6 +122,13 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 		}
 
 		switch currentSection {
+		case "arcade":
+			switch {
+			case strings.EqualFold(key, "intro.storyboard") && firstOfKey(seenKeys, currentSection, key):
+				info.IntroStoryboard = value
+			case strings.EqualFold(key, "ending.storyboard") && firstOfKey(seenKeys, currentSection, key):
+				info.EndingStoryboard = value
+			}
 		case "info":
 			lowerKey := strings.ToLower(key)
 			if !firstOfKey(seenKeys, currentSection, lowerKey) {
@@ -274,11 +281,16 @@ func unquote(s string) string {
 	return s
 }
 
-// isRepeatedKnownSection reports whether section is an "info" or "files"
-// section already seen, recording it otherwise. Ikemen GO reads only the first
-// of each (compiler.go:8580-8593).
+// isParsedSection reports whether section is one of the sections Parse reads.
+func isParsedSection(section string) bool {
+	return section == "info" || section == "files" || section == "arcade"
+}
+
+// isRepeatedKnownSection reports whether section is an "info", "files" or
+// "arcade" section already seen, recording it otherwise. Ikemen GO reads only
+// the first of each (compiler.go:8580-8593, system.go:5642-5647).
 func isRepeatedKnownSection(seen map[string]bool, section string) bool {
-	if section != "info" && section != "files" {
+	if !isParsedSection(section) {
 		return false
 	}
 	repeated := seen[section]

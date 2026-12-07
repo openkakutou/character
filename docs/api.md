@@ -214,6 +214,18 @@ non-fatal: its entry carries `Error` and an empty `Text`. To pick a text for
 a selected index as Ikemen GO does, take the first entry of that `Index`
 without `Error`, else the first one of index 0. A MUGEN character has none.
 
+Storyboards: the `.def` `[Arcade]` keys `intro.storyboard` and
+`ending.storyboard` are loaded into `Character.Intro` and `Character.Ending`
+(`*StoryboardFile{File, Storyboard, Sprites, Sounds, Error}`, nil when the
+`.def` names none). `Load`/`LoadFS` look the file up like every other
+referenced file, in the character folder (Ikemen GO opens it relative to the
+working folder, which fails on real characters, see
+[`.vibe/decisions/036-storyboards-resolved-against-the-character-folder.md`](../.vibe/decisions/036-storyboards-resolved-against-the-character-folder.md)),
+then in `searchDirs`; the storyboard's own sprite and sound files are looked
+up in its folder, then in `searchDirs`. A storyboard, sprite or sound that
+cannot be read is non-fatal: `Error` says why. `LoadBytes` has no file
+access and leaves both nil.
+
 Known gap: 5 of Ikemen GO's own 10 `data/*.zss` scripts fail to parse,
 because the `Statedef` header parser rejects `const(...)` and relative
 (`+1`) state numbers (backlog 066). They come back as per-file errors.
@@ -604,6 +616,8 @@ type CharacterInfo struct {
     StateFiles    []string // additional .st files beyond ConstantsFile, in file order
     Palettes      []string // .act palette files, in palette number order
     StateCommonFile string // "stcommon" entry, usually the engine's common1.cns
+    IntroStoryboard  string // [Arcade] intro.storyboard, as written, "" when absent
+    EndingStoryboard string // [Arcade] ending.storyboard
 }
 ```
 
@@ -624,14 +638,15 @@ func Parse(r io.Reader) (CharacterInfo, error)
 Reads MUGEN/Ikemen GO `.def` character definition text from `r` and returns
 the `CharacterInfo` it describes.
 
-Only the `[Info]` and `[Files]` sections are recognized (matched
-case-insensitively, as are their keys); any other section — `[Arcade]`,
-`[Palette Keymap]`, `[Quotes]`, and the like — is skipped without
+Only the `[Info]`, `[Files]` and `[Arcade]` sections are recognized (matched
+case-insensitively, as are their keys; `[Arcade]` gives `IntroStoryboard` and
+`EndingStoryboard`, from its `intro.storyboard` and `ending.storyboard` keys);
+any other section — `[Palette Keymap]`, `[Quotes]`, and the like — is skipped without
 validation, and parsing continues into the next known section rather than
 aborting. Within a known section, an unrecognized key (e.g. `displayname`) is likewise ignored. Comment lines (`;`, whole-line or trailing)
 are stripped before parsing, and a value may optionally be wrapped in double
-quotes, which are removed. As in Ikemen GO, only the first `[Info]` and
-the first `[Files]` section are read (a later one is ignored like an
+quotes, which are removed. As in Ikemen GO, only the first `[Info]`,
+`[Files]` and `[Arcade]` section are read (a later one is ignored like an
 unknown section), and a key written twice keeps its first value.
 `StateFiles` is sorted like Ikemen GO loads them (by the number of the
 `stN` key, `st` counting as 0; equal numbers, such as `st` and `st0`, keep
@@ -1327,6 +1342,45 @@ for _, b := range script.Blocks {
 `character/zss` is wired into `character.Load`/`Character` as
 `Character.Scripts` (see "Loading `.zss` state scripts" above).
 
+
+## `character/storyboard` — intro and ending storyboards
+
+```go
+func Parse(data []byte) (Storyboard, error)
+```
+
+Reads storyboard text as Ikemen GO does: `gopkg.in/ini.v1` with Ikemen GO's
+options (first value of a duplicated key wins, `;` and `#` start a comment),
+keys applied over Ikemen GO's defaults, `en.`-prefixed sections laid over the
+base ones, a scene missing `clearcolor`, `clearalpha`, `clearlayerno` or
+`layerall.pos` inheriting the previous scene's, and a value that does not
+parse leaving the field at its previous value. `Parse` returns an error only
+when the text cannot be read as INI. It opens no file.
+
+```go
+type Storyboard struct {
+    Info       Info            // name, author, versions, localcoord (320x240)
+    SceneDef   SceneDef        // spr, snd, model, fonts, startscene, key.skip/cancel, flags
+    Scenes     []Scene         // in order of first appearance
+    Animations []air.Animation // the storyboard's own [Begin Action N] blocks
+}
+```
+
+A `Scene` holds `EndTime`, `FadeIn`/`FadeOut`, the clear settings,
+`Layers` and `Sounds` (ordered by number), `BackgroundName`, `Music` (`[]Track`)
+and `Jump`. The background elements `bg.name` names are stage-format
+sections, not parsed here. Every key and default is documented on the types.
+
+### Example
+
+```go
+c, _ := character.Load("chars/kfm/kfm.def")
+if c.Intro != nil && c.Intro.Error == "" {
+    for _, scene := range c.Intro.Storyboard.Scenes {
+        fmt.Println(scene.Name, scene.EndTime, len(scene.Layers))
+    }
+}
+```
 
 ## Sprite (`.sff`) files — external dependency
 

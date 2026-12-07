@@ -41,7 +41,8 @@ import (
 // .vibe/decisions/031); so is a missing or unparseable .zss, reported in its
 // ScriptFile.Error (.vibe/decisions/032); and a missing or unreadable move
 // list file (Ikemen GO's "movelist" keys), reported in its Movelists entry's
-// Error. See
+// Error; and so is a missing or unparseable intro or ending storyboard
+// (.def [Arcade]), reported in its StoryboardFile.Error (.vibe/decisions/036). See
 // .vibe/decisions/010-def-loader-assembles-character-from-referenced-files.md.
 func Load(path string, searchDirs ...string) (*Character, error) {
 	return loadFrom(osFiles{}, path, filepath.Dir(path), searchDirs)
@@ -125,6 +126,10 @@ func loadFrom(files fileAccess, defPath, dir string, searchDirs []string) (*Char
 		return io.ReadAll(f)
 	})
 
+	searchFolders := append([]string{dir}, searchDirs...)
+	intro := loadStoryboard(files, searchFolders, info.IntroStoryboard)
+	ending := loadStoryboard(files, searchFolders, info.EndingStoryboard)
+
 	return &Character{
 		Name:            info.Name,
 		Author:          info.Author,
@@ -149,6 +154,8 @@ func loadFrom(files fileAccess, defPath, dir string, searchDirs []string) (*Char
 		Commands:        commands,
 		CommandError:    commandErr,
 		Movelists:       movelists,
+		Intro:           intro,
+		Ending:          ending,
 	}, nil
 }
 
@@ -348,9 +355,22 @@ func loadSprites(src source, referenced string) ([]sff.SpriteGroup, error) {
 // with the usual case-insensitive resolution. A file found nowhere reports
 // the first folder's not-found error; any other error stops the search.
 func readStateFile(files fileAccess, dirs []string, entry string) ([]byte, error) {
+	f, _, err := openFromDirs(files, dirs, entry)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
+}
+
+// openFromDirs opens entry in the first of dirs that has it, and returns the
+// source of that folder. A file found nowhere reports the first folder's
+// not-found error; any other error stops the search.
+func openFromDirs(files fileAccess, dirs []string, entry string) (fs.File, source, error) {
 	var notFound error
 	for _, dir := range dirs {
-		f, err := source{files: files, dir: dir}.open(entry)
+		src := source{files: files, dir: dir}
+		f, err := src.open(entry)
 		if errors.Is(err, fs.ErrNotExist) {
 			if notFound == nil {
 				notFound = err
@@ -358,12 +378,11 @@ func readStateFile(files fileAccess, dirs []string, entry string) ([]byte, error
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, source{}, err
 		}
-		defer f.Close()
-		return io.ReadAll(f)
+		return f, src, nil
 	}
-	return nil, notFound
+	return nil, source{}, notFound
 }
 
 // loadStateDefs opens and parses the .cns file the reference points to.

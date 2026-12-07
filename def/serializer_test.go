@@ -190,3 +190,32 @@ func TestSerialize_Movelists_WrittenWithTheirKeysAndRoundTrip(t *testing.T) {
 		t.Fatalf("Movelists: got %#v, want %#v", got.Movelists, info.Movelists)
 	}
 }
+
+func TestSerialize_Storyboards_WrittenAndRoundTrip(t *testing.T) {
+	info := CharacterInfo{
+		SpriteFile:       "a.sff",
+		IntroStoryboard:  "intro.def",
+		EndingStoryboard: "ending/end.def",
+	}
+	var buf strings.Builder
+	if err := Serialize(&buf, info); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got, err := Parse(strings.NewReader(buf.String()))
+	if err != nil {
+		t.Fatalf("re-parsing failed: %v", err)
+	}
+	if got.IntroStoryboard != info.IntroStoryboard || got.EndingStoryboard != info.EndingStoryboard {
+		t.Fatalf("got intro %q ending %q, want %q and %q", got.IntroStoryboard, got.EndingStoryboard, info.IntroStoryboard, info.EndingStoryboard)
+	}
+}
+
+func TestSerialize_NoStoryboard_WritesNoArcadeSection(t *testing.T) {
+	var buf strings.Builder
+	if err := Serialize(&buf, CharacterInfo{SpriteFile: "a.sff"}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.Contains(buf.String(), "[Arcade]") {
+		t.Errorf("unexpected [Arcade] section in:\n%s", buf.String())
+	}
+}
