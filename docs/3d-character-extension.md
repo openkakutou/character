@@ -235,6 +235,11 @@ sprite character.
 
 ## 7. Complete example
 
+A full, working character following this specification is the fixture
+[`testdata/3d/mannequin`](../testdata/3d/mannequin/README.md) (CC0): every
+standard action of section 6, two palettes, and the Blender source with the
+export script.
+
 `hero.def`:
 
 ```

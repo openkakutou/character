@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A sample 3D character, "Mannequin", for apps to test against: a rigged model with every standard action of the 3D character specification, two palettes, and its own attacks. It is free to use and redistribute (CC0), and its Blender source and export script are included so the model can be regenerated.
+
 ## [0.26.0] - 2026-12-06
 
 ### Added
