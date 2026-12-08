@@ -2,10 +2,12 @@ package character
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/openkakutou/sff"
 )
@@ -99,18 +101,56 @@ func TestLoad_IntroAndEndingStoryboards_ResolvedAgainstCharacterFolder(t *testin
 	if len(c.Intro.Storyboard.Animations) != 1 {
 		t.Errorf("Intro animations = %#v", c.Intro.Storyboard.Animations)
 	}
-	if len(c.Intro.Sprites) != 1 || c.Intro.Sprites[0].Index != 9000 {
-		t.Errorf("Intro sprites = %#v", c.Intro.Sprites)
-	}
-	if len(c.Intro.Sounds) != 1 || c.Intro.Sounds[0].Index != 3 {
-		t.Errorf("Intro sounds = %#v", c.Intro.Sounds)
+	if want := filepath.Join(filepath.Dir(defPath), "story"); c.Intro.Dir != want {
+		t.Errorf("Intro.Dir = %q, want %q", c.Intro.Dir, want)
 	}
 
 	if c.Ending == nil || c.Ending.Error != "" || len(c.Ending.Storyboard.Scenes) != 1 {
 		t.Fatalf("Ending = %#v", c.Ending)
 	}
-	if len(c.Ending.Sprites) != 0 || len(c.Ending.Sounds) != 0 {
-		t.Errorf("Ending has no sprite or sound declared, got %d and %d", len(c.Ending.Sprites), len(c.Ending.Sounds))
+	if c.Ending.Dir != filepath.Dir(defPath) {
+		t.Errorf("Ending.Dir = %q, want the character folder %q", c.Ending.Dir, filepath.Dir(defPath))
+	}
+}
+
+func TestLoad_StoryboardInFolderOfOtherCase_DirIsTheRealFolder(t *testing.T) {
+	defPath := writeStoryboardCharacter(t, "\n[Arcade]\nintro.storyboard = story/intro.def\n", map[string][]byte{
+		"Story/intro.def": []byte(introStoryboardText),
+	})
+
+	c, err := Load(defPath)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if want := filepath.Join(filepath.Dir(defPath), "Story"); c.Intro.Dir != want {
+		t.Errorf("Intro.Dir = %q, want %q", c.Intro.Dir, want)
+	}
+}
+
+func TestLoadFS_StoryboardInFolder_DirIsAFileSystemPath(t *testing.T) {
+	defPath := writeStoryboardCharacter(t, "\n[Arcade]\nintro.storyboard = story/intro.def\n", map[string][]byte{
+		"Story/intro.def": []byte(introStoryboardText),
+	})
+	fsys := mapFSFromDir(t, filepath.Dir(defPath))
+
+	c, err := LoadFS(fsys, filepath.Base(defPath))
+	if err != nil {
+		t.Fatalf("LoadFS returned error: %v", err)
+	}
+	if c.Intro.Dir != "Story" {
+		t.Errorf("Intro.Dir = %q, want %q", c.Intro.Dir, "Story")
+	}
+}
+
+func TestLoad_MissingStoryboardFile_DirIsEmpty(t *testing.T) {
+	defPath := writeStoryboardCharacter(t, "\n[Arcade]\nintro.storyboard = gone.def\n", nil)
+
+	c, err := Load(defPath)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if c.Intro.Dir != "" {
+		t.Errorf("Intro.Dir = %q, want empty", c.Intro.Dir)
 	}
 }
 
@@ -142,7 +182,7 @@ func TestLoad_MissingStoryboardFile_ReportedWithoutFailingLoad(t *testing.T) {
 	}
 }
 
-func TestLoad_MissingStoryboardSprite_ReportedKeepingTheStoryboard(t *testing.T) {
+func TestLoad_StoryboardWithSpriteAndSound_DoesNotReadThem(t *testing.T) {
 	defPath := writeStoryboardCharacter(t, "\n[Arcade]\nintro.storyboard = intro.def\n", map[string][]byte{
 		"intro.def": []byte(introStoryboardText),
 	})
@@ -154,8 +194,8 @@ func TestLoad_MissingStoryboardSprite_ReportedKeepingTheStoryboard(t *testing.T)
 	if len(c.Intro.Storyboard.Scenes) != 1 {
 		t.Errorf("storyboard lost: %#v", c.Intro.Storyboard)
 	}
-	if !strings.Contains(c.Intro.Error, "intro.sff") || !strings.Contains(c.Intro.Error, "intro.snd") {
-		t.Errorf("Error = %q, want both missing files named", c.Intro.Error)
+	if c.Intro.Error != "" {
+		t.Errorf("Intro.Error = %q, want none: the missing sprite and sound files are not read by Load", c.Intro.Error)
 	}
 }
 
@@ -172,25 +212,111 @@ func TestLoadBytes_DefDeclaringStoryboards_LeavesThemEmpty(t *testing.T) {
 	}
 }
 
-func TestLoad_StoryboardSpriteAndSoundOnlyInSearchDirs_AreFoundThere(t *testing.T) {
-	defPath := writeStoryboardCharacter(t, "\n[Arcade]\nintro.storyboard = intro.def\n", map[string][]byte{
-		"intro.def": []byte(introStoryboardText),
-	})
-	shared := t.TempDir()
-	for name, data := range map[string][]byte{"intro.sff": storyboardSprites(t), "intro.snd": storyboardSounds(t)} {
-		if err := os.WriteFile(filepath.Join(shared, name), data, 0o644); err != nil {
-			t.Fatalf("test setup: %v", err)
-		}
-	}
+// storyboardFS returns a file system holding the fixture character with an
+// intro storyboard intro.def, and the extra files given.
+func storyboardFS(t *testing.T, files map[string][]byte) fstest.MapFS {
+	t.Helper()
+	defPath := writeStoryboardCharacter(t, "\n[Arcade]\nintro.storyboard = intro.def\n", files)
+	return mapFSFromDir(t, filepath.Dir(defPath))
+}
 
-	c, err := Load(defPath, shared)
+func loadedIntro(t *testing.T, fsys fs.FS) *StoryboardFile {
+	t.Helper()
+	c, err := LoadFS(fsys, "char.def")
 	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
+		t.Fatalf("LoadFS returned error: %v", err)
 	}
-	if c.Intro.Error != "" {
-		t.Errorf("Intro.Error = %q, want none", c.Intro.Error)
+	if c.Intro == nil || c.Intro.Error != "" {
+		t.Fatalf("Intro = %#v", c.Intro)
 	}
-	if len(c.Intro.Sprites) != 1 || len(c.Intro.Sounds) != 1 {
-		t.Errorf("sprites %d sounds %d, want 1 and 1", len(c.Intro.Sprites), len(c.Intro.Sounds))
+	return c.Intro
+}
+
+func TestLoadStoryboardFiles_SpriteAndSoundBesideStoryboard_AreLoaded(t *testing.T) {
+	fsys := storyboardFS(t, map[string][]byte{
+		"intro.def": []byte(introStoryboardText),
+		"intro.sff": storyboardSprites(t),
+		"intro.snd": storyboardSounds(t),
+	})
+
+	got, err := LoadStoryboardFiles(fsys, loadedIntro(t, fsys))
+	if err != nil {
+		t.Fatalf("LoadStoryboardFiles returned error: %v", err)
+	}
+	if len(got.Sprites) != 1 || got.Sprites[0].Index != 9000 {
+		t.Errorf("Sprites = %#v", got.Sprites)
+	}
+	if len(got.Sounds) != 1 || got.Sounds[0].Index != 3 {
+		t.Errorf("Sounds = %#v", got.Sounds)
+	}
+}
+
+func TestLoadStoryboardFiles_FilesInFolderOfStoryboard_AreLoadedFromThere(t *testing.T) {
+	defPath := writeStoryboardCharacter(t, "\n[Arcade]\nintro.storyboard = story/intro.def\n", map[string][]byte{
+		"story/intro.def": []byte(introStoryboardText),
+		"story/intro.sff": storyboardSprites(t),
+		"story/intro.snd": storyboardSounds(t),
+	})
+	fsys := mapFSFromDir(t, filepath.Dir(defPath))
+
+	got, err := LoadStoryboardFiles(fsys, loadedIntro(t, fsys))
+	if err != nil {
+		t.Fatalf("LoadStoryboardFiles returned error: %v", err)
+	}
+	if len(got.Sprites) != 1 || len(got.Sounds) != 1 {
+		t.Errorf("sprites %d sounds %d, want 1 and 1", len(got.Sprites), len(got.Sounds))
+	}
+}
+
+func TestLoadStoryboardFiles_FilesOnlyInSearchDirs_AreFoundThere(t *testing.T) {
+	fsys := storyboardFS(t, map[string][]byte{
+		"intro.def":        []byte(introStoryboardText),
+		"shared/intro.sff": storyboardSprites(t),
+		"shared/intro.snd": storyboardSounds(t),
+	})
+
+	got, err := LoadStoryboardFiles(fsys, loadedIntro(t, fsys), "shared")
+	if err != nil {
+		t.Fatalf("LoadStoryboardFiles returned error: %v", err)
+	}
+	if len(got.Sprites) != 1 || len(got.Sounds) != 1 {
+		t.Errorf("sprites %d sounds %d, want 1 and 1", len(got.Sprites), len(got.Sounds))
+	}
+}
+
+func TestLoadStoryboardFiles_MissingSprite_ReportedKeepingTheSounds(t *testing.T) {
+	fsys := storyboardFS(t, map[string][]byte{
+		"intro.def": []byte(introStoryboardText),
+		"intro.snd": storyboardSounds(t),
+	})
+
+	got, err := LoadStoryboardFiles(fsys, loadedIntro(t, fsys))
+	if err == nil || !strings.Contains(err.Error(), "intro.sff") {
+		t.Fatalf("error = %v, want one naming intro.sff", err)
+	}
+	if strings.Contains(err.Error(), "intro.snd") {
+		t.Errorf("error = %v, must not name the sound file that loaded", err)
+	}
+	if len(got.Sprites) != 0 || len(got.Sounds) != 1 {
+		t.Errorf("sprites %d sounds %d, want 0 and 1", len(got.Sprites), len(got.Sounds))
+	}
+}
+
+func TestLoadStoryboardFiles_BothFilesMissing_ErrorNamesBoth(t *testing.T) {
+	fsys := storyboardFS(t, map[string][]byte{"intro.def": []byte(introStoryboardText)})
+
+	_, err := LoadStoryboardFiles(fsys, loadedIntro(t, fsys))
+	if err == nil || !strings.Contains(err.Error(), "intro.sff") || !strings.Contains(err.Error(), "intro.snd") {
+		t.Errorf("error = %v, want both missing files named", err)
+	}
+}
+
+func TestLoadStoryboardFiles_NilOrUnfoundStoryboard_ReturnsNothing(t *testing.T) {
+	fsys := fstest.MapFS{}
+	for name, sb := range map[string]*StoryboardFile{"nil": nil, "not found": {File: "gone.def", Error: "missing"}} {
+		got, err := LoadStoryboardFiles(fsys, sb)
+		if err != nil || len(got.Sprites) != 0 || len(got.Sounds) != 0 {
+			t.Errorf("%s: got %#v, %v, want zero value and no error", name, got, err)
+		}
 	}
 }

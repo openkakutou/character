@@ -216,15 +216,20 @@ without `Error`, else the first one of index 0. A MUGEN character has none.
 
 Storyboards: the `.def` `[Arcade]` keys `intro.storyboard` and
 `ending.storyboard` are loaded into `Character.Intro` and `Character.Ending`
-(`*StoryboardFile{File, Storyboard, Sprites, Sounds, Error}`, nil when the
+(`*StoryboardFile{File, Storyboard, Dir, Error}`, nil when the
 `.def` names none). `Load`/`LoadFS` look the file up like every other
 referenced file, in the character folder (Ikemen GO opens it relative to the
 working folder, which fails on real characters, see
 [`.vibe/decisions/036-storyboards-resolved-against-the-character-folder.md`](../.vibe/decisions/036-storyboards-resolved-against-the-character-folder.md)),
-then in `searchDirs`; the storyboard's own sprite and sound files are looked
-up in its folder, then in `searchDirs`. A storyboard, sprite or sound that
-cannot be read is non-fatal: `Error` says why. `LoadBytes` has no file
-access and leaves both nil.
+then in `searchDirs`. `Dir` is the folder it was found in (a path of the
+file system read, empty when not found). A storyboard that cannot be read is
+non-fatal: `Error` says why. `Load` does not read the storyboard's sprite and
+sound files; a consumer that plays the storyboard reads them with
+`LoadStoryboardFiles(fsys fs.FS, sb *StoryboardFile, searchDirs ...string) (StoryboardFiles{Sprites, Sounds}, error)`,
+which looks them up in `sb.Dir`, then in `searchDirs`, and returns what loaded
+with one error joining each failure (an os caller passes `os.DirFS`). A nil or
+not-found `sb` gives the zero value. `LoadBytes` has no file access and leaves
+both nil.
 
 Known gap: 5 of Ikemen GO's own 10 `data/*.zss` scripts fail to parse,
 because the `Statedef` header parser rejects `const(...)` and relative

@@ -21,6 +21,7 @@ func TestCorpus_Storyboards_EveryResolvableStoryboardParses(t *testing.T) {
 		t.Skip("ikemen-quick-versus corpus not found")
 	}
 
+	fsys := os.DirFS(root)
 	references, parsed, absent, assetErrors, withSprites := 0, 0, 0, 0, 0
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.EqualFold(filepath.Ext(path), ".def") {
@@ -40,7 +41,11 @@ func TestCorpus_Storyboards_EveryResolvableStoryboardParses(t *testing.T) {
 				continue
 			}
 			references++
-			entry := loadStoryboard(osFiles{}, []string{filepath.Dir(path)}, ref)
+			rel, err := filepath.Rel(root, filepath.Dir(path))
+			if err != nil {
+				t.Fatalf("relative path of %s: %v", path, err)
+			}
+			entry := loadStoryboard(fsFiles{fsys}, []string{filepath.ToSlash(rel)}, ref)
 			switch {
 			case strings.Contains(entry.Error, "opening storyboard file"):
 				absent++
@@ -49,12 +54,13 @@ func TestCorpus_Storyboards_EveryResolvableStoryboardParses(t *testing.T) {
 				t.Errorf("%s -> %s: no scene (error %q)", path, ref, entry.Error)
 			default:
 				parsed++
-				if len(entry.Sprites) > 0 {
+				loaded, err := LoadStoryboardFiles(fsys, entry)
+				if len(loaded.Sprites) > 0 {
 					withSprites++
 				}
-				if entry.Error != "" {
+				if err != nil {
 					assetErrors++
-					t.Logf("asset problem: %s -> %s: %s", path, ref, entry.Error)
+					t.Logf("asset problem: %s -> %s: %v", path, ref, err)
 				}
 			}
 		}

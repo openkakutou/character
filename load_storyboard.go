@@ -2,8 +2,10 @@ package character
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path"
 	"strings"
 
@@ -12,27 +14,60 @@ import (
 )
 
 // StoryboardFile is the intro or ending storyboard a .def [Arcade] section
-// names, with the sprites and sounds the storyboard names, which Ikemen GO
-// loads with it (src/storyboard.go:561-647 loadFiles). The storyboard's
-// fonts, model and background elements are only named in Storyboard.
+// names. The storyboard's fonts, model and background elements are only named
+// in Storyboard, and its sprite and sound files are not read by Load: a
+// consumer that plays the storyboard reads them with LoadStoryboardFiles.
 //
 // Ikemen GO opens a storyboard relative to the game's working folder; Load
 // resolves it against the character's folder instead, like every other
-// referenced file (.vibe/decisions/036). The storyboard's sprite and sound
-// files are looked up in the storyboard's own folder, then in the folders
-// Load was given.
+// referenced file (.vibe/decisions/036).
 type StoryboardFile struct {
 	// File is the path as written in the .def.
 	File       string                `json:"file"`
 	Storyboard storyboard.Storyboard `json:"storyboard"`
-	Sprites    []sff.SpriteGroup     `json:"sprites"`
-	Sounds     []SoundGroup          `json:"sounds"`
-	// Error is non-empty when the storyboard, or one of its sprite and
-	// sound files, could not be read or parsed, one message per failure.
+	// Dir is the folder the storyboard file was found in, as a path of the
+	// file system Load or LoadFS read, matched case-insensitively. It is
+	// empty when the storyboard was not found.
+	Dir string `json:"dir"`
+	// Error is non-empty when the storyboard could not be read or parsed.
 	// It is non-fatal: the load still succeeds, and Ikemen GO likewise only
-	// prints a warning and uses an empty file (src/script.go:4999-5003,
-	// src/storyboard.go:561-647).
+	// prints a warning and uses an empty file (src/script.go:4999-5003).
 	Error string `json:"error,omitempty"`
+}
+
+// StoryboardFiles are the sprites and sounds a storyboard's [SceneDef] names.
+type StoryboardFiles struct {
+	Sprites []sff.SpriteGroup `json:"sprites"`
+	Sounds  []SoundGroup      `json:"sounds"`
+}
+
+// LoadStoryboardFiles reads the sprite and sound files sb's [SceneDef] names,
+// as Ikemen GO loads them with the storyboard (src/storyboard.go:561-647
+// loadFiles). They are looked up in sb.Dir, then in searchDirs, in fsys, the
+// file system Load read the character from (an os caller passes os.DirFS).
+//
+// Like Ikemen GO, which prints a warning and uses an empty file, it returns
+// what loaded together with one error joining each failure. A nil sb, or one
+// whose storyboard was not found, gives the zero value and no error.
+func LoadStoryboardFiles(fsys fs.FS, sb *StoryboardFile, searchDirs ...string) (StoryboardFiles, error) {
+	if sb == nil || sb.Dir == "" {
+		return StoryboardFiles{}, nil
+	}
+	files := fsFiles{fsys}
+	lookup := append([]string{sb.Dir}, searchDirs...)
+	var loaded StoryboardFiles
+	var problems []error
+	sprites, err := loadStoryboardSprites(files, lookup, sb.Storyboard.SceneDef.SpriteFile)
+	if err != nil {
+		problems = append(problems, err)
+	}
+	sounds, err := loadStoryboardSounds(files, lookup, sb.Storyboard.SceneDef.SoundFile)
+	if err != nil {
+		problems = append(problems, err)
+	}
+	loaded.Sprites = sprites
+	loaded.Sounds = sounds
+	return loaded, errors.Join(problems...)
 }
 
 // loadStoryboard reads the storyboard referenced, looking in each of dirs
@@ -62,20 +97,7 @@ func loadStoryboard(files fileAccess, dirs []string, referenced string) *Storybo
 	}
 	entry.Storyboard = parsed
 
-	folder := src.folderOf(referenced)
-	lookup := append([]string{folder.dir}, dirs[1:]...)
-	var problems []string
-	sprites, err := loadStoryboardSprites(files, lookup, parsed.SceneDef.SpriteFile)
-	if err != nil {
-		problems = append(problems, err.Error())
-	}
-	sounds, err := loadStoryboardSounds(files, lookup, parsed.SceneDef.SoundFile)
-	if err != nil {
-		problems = append(problems, err.Error())
-	}
-	entry.Sprites = sprites
-	entry.Sounds = sounds
-	entry.Error = strings.Join(problems, "; ")
+	entry.Dir = src.folderOf(referenced).dir
 	return entry
 }
 

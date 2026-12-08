@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Loading a character no longer reads its intro and ending storyboards' images and sounds, which made each load slower and heavier. `Intro` and `Ending` still hold the parsed storyboard, and now `Dir`, the folder it was found in; their `Sprites` and `Sounds` are gone. The new `LoadStoryboardFiles` reads the images and sounds of a storyboard when it is played.
+
 ## [0.28.0] - 2026-12-07
 
 ### Added
