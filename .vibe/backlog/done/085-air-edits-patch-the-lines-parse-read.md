@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 ---
 # `.air` edits patch the lines `Parse` read
 
@@ -12,7 +12,7 @@ Found by the audit of 2026-11-21 (high, reproduced). `indexSource` (`air/edit.go
 🔒 MUST: byte-exact round trip; MUGEN 1.0/1.1 and Ikemen GO content (roadmap decision `038`).
 
 ## Acceptance Criteria
-- [ ] `Parse` and `indexSource` share one line classifier
-- [ ] A file with a valid, a dropped and a one-frame `Copy Action` saves unchanged byte-exact, and an edit elsewhere leaves those blocks verbatim
-- [ ] Editing one frame of an action with `Loopstart:`, `Interpolate` and comments keeps them
-- [ ] Editing a box of a Clsn block with out-of-order indices changes that box only
+- [x] `Parse` and `indexSource` share one line classifier
+- [x] A file with a valid, a dropped and a one-frame `Copy Action` saves unchanged byte-exact, and an edit elsewhere leaves those blocks verbatim
+- [x] Editing one frame of an action with `Loopstart:`, `Interpolate` and comments keeps them
+- [x] Editing a box of a Clsn block with out-of-order indices changes that box only
