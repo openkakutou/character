@@ -96,27 +96,69 @@ func actionNumberSpan(line string) (start, end int, ok bool) {
 // A line too long for a fixed buffer is read like any other. Only a reader
 // that fails outright makes Parse return an error.
 func Parse(r io.Reader) ([]Animation, error) {
+	source, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("air: reading: %w", err)
+	}
+	animations, _, err := parseSource(source)
+	return animations, err
+}
+
+// parseSource is the one scan of an .air source: it returns the Animations
+// Parse reads and, in the same order, the span of each one in the source, so
+// the two cannot classify a line differently.
+//
+// The whole input is split with no line length limit: Ikemen GO splits the
+// file text on newlines (SplitAndTrim, src/common.go:799), so a very long
+// line is read, not rejected.
+func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 	var animations []Animation
+	var spans []actionSpan // parallel to animations until copy actions are resolved
 	var current *Animation
+	var span *actionSpan
 
 	// Clsn boxes declared via Clsn1Default/Clsn2Default apply to every
 	// frame of the current action that doesn't have its own override.
 	var defaultClsn1, defaultClsn2 []ClsnBox
 
 	// Clsn boxes declared via a bare Clsn1:/Clsn2: block apply only to the
-	// very next frame line, then are consumed.
+	// very next frame line, then are consumed. pendingBlocks locates them.
 	var pendingClsn1, pendingClsn2 []ClsnBox
+	var pendingBlocks [2]*blockSpan
 
-	// The whole input is split like indexSource does, with no line length
-	// limit: Ikemen GO splits the file text on newlines (SplitAndTrim,
-	// src/common.go:799), so a very long line is read, not rejected.
-	source, err := io.ReadAll(r)
-	if err != nil {
-		return nil, fmt.Errorf("air: reading: %w", err)
-	}
+	markers := 0      // Loopstart lines of the current action
+	lastBracket := -1 // line of the last bracket line, recognized or not
+
 	lines := splitLines(source)
 	for i := range lines {
 		lines[i] = lineContent(lines[i])
+	}
+
+	// addFrame appends the frame read at line, with the boxes in effect.
+	addFrame := func(frame Frame, line int) {
+		frame.Clsn1, frame.Clsn2, pendingClsn1, pendingClsn2 = resolveClsn(defaultClsn1, defaultClsn2, pendingClsn1, pendingClsn2)
+		current.Frames = append(current.Frames, frame)
+
+		fs := frameSpan{line: line, start: line, blocks: pendingBlocks, def: [2][]ClsnBox{defaultClsn1, defaultClsn2}}
+		for _, b := range pendingBlocks {
+			if b != nil && b.decl < fs.start {
+				fs.start = b.decl
+			}
+		}
+		pendingBlocks = [2]*blockSpan{}
+		span.frames = append(span.frames, fs)
+	}
+
+	// closeAction ends the current action's span before limit, the line of
+	// the next bracket line (or the end of the source).
+	closeAction := func(limit int) {
+		if span == nil {
+			return
+		}
+		span.end = trivStart(lines, limit, span.header+1)
+		if pendingBlocks[0] != nil || pendingBlocks[1] != nil || markers > 1 {
+			span.ambiguous = true
+		}
 	}
 
 	// copyOf records each "Copy Action N" action (index in animations)
@@ -146,7 +188,12 @@ func Parse(r io.Reader) ([]Animation, error) {
 		}
 
 		if strings.HasPrefix(line, "[") {
+			closeAction(i)
 			number, isHeader := parseActionHeader(line)
+			defaultClsn1, defaultClsn2 = nil, nil
+			pendingClsn1, pendingClsn2 = nil, nil
+			pendingBlocks = [2]*blockSpan{}
+			markers = 0
 			if !isHeader {
 				// Ikemen GO ends the current action at any line starting
 				// with '[' (src/anim.go:352) and only an exact "[Begin
@@ -156,16 +203,16 @@ func Parse(r io.Reader) ([]Animation, error) {
 				// malformed header (item 075) as well as the embedded
 				// "[Statedef N]"/"[State N]" blocks some real-world .air
 				// files carry (item 055).
-				current = nil
-				defaultClsn1, defaultClsn2 = nil, nil
-				pendingClsn1, pendingClsn2 = nil, nil
+				current, span = nil, nil
+				lastBracket = i
 				continue
 			}
 			animations = append(animations, Animation{Number: number})
 			current = &animations[len(animations)-1]
+			spans = append(spans, actionSpan{header: i, start: trivStart(lines, i, lastBracket+1), loopLine: -1})
+			span = &spans[len(spans)-1]
+			lastBracket = i
 			copying = false
-			defaultClsn1, defaultClsn2 = nil, nil
-			pendingClsn1, pendingClsn2 = nil, nil
 			continue
 		}
 
@@ -182,6 +229,9 @@ func Parse(r io.Reader) ([]Animation, error) {
 			copying = true
 			if n, err := strconv.Atoi(strings.TrimSpace(lower[len("copy action "):])); err == nil {
 				copyOf[len(animations)-1] = n
+				// The frames come from the target: the block owns no frame
+				// line, and an edit of this action regenerates it.
+				span.frames, span.loopLine, span.ambiguous = nil, -1, true
 			}
 			continue
 		}
@@ -190,6 +240,8 @@ func Parse(r io.Reader) ([]Animation, error) {
 		// "Loopstart:" is one too.
 		if len(line) >= 9 && strings.EqualFold(line[:9], "loopstart") {
 			current.LoopStart = len(current.Frames)
+			markers++
+			span.loopLine, span.loopPos = i, current.LoopStart
 			continue
 		}
 
@@ -205,8 +257,10 @@ func Parse(r io.Reader) ([]Animation, error) {
 		}
 
 		if declType, count, ok := parseClsnDeclarationHeader(line); ok {
+			decl := i
 			var boxes []ClsnBox
-			boxes, i = readClsnBoxes(lines, i, count)
+			var boxLines []int
+			boxes, boxLines, i = readClsnBoxes(lines, decl, count)
 			switch declType {
 			case "Clsn1Default":
 				defaultClsn1 = boxes
@@ -217,16 +271,22 @@ func Parse(r io.Reader) ([]Animation, error) {
 			case "Clsn2":
 				pendingClsn2 = boxes
 			}
+			if !strings.HasSuffix(declType, "Default") {
+				idx := int(declType[4] - '1')
+				if pendingBlocks[idx] != nil {
+					span.ambiguous = true
+				}
+				pendingBlocks[idx] = &blockSpan{decl: decl, count: i - decl, lines: boxLines}
+			}
 			continue
 		}
 
 		if isPoseLine(line) {
 			frame, err := parsePoseLine(line)
 			if err != nil {
-				return nil, fmt.Errorf("air: line %d: %w", i+1, err)
+				return nil, nil, fmt.Errorf("air: line %d: %w", i+1, err)
 			}
-			frame.Clsn1, frame.Clsn2, pendingClsn1, pendingClsn2 = resolveClsn(defaultClsn1, defaultClsn2, pendingClsn1, pendingClsn2)
-			current.Frames = append(current.Frames, frame)
+			addFrame(frame, i)
 			continue
 		}
 
@@ -240,13 +300,18 @@ func Parse(r io.Reader) ([]Animation, error) {
 		if err != nil {
 			continue
 		}
-
-		frame.Clsn1, frame.Clsn2, pendingClsn1, pendingClsn2 = resolveClsn(defaultClsn1, defaultClsn2, pendingClsn1, pendingClsn2)
-
-		current.Frames = append(current.Frames, frame)
+		addFrame(frame, i)
 	}
+	closeAction(len(lines))
 
-	return resolveCopyActions(animations, copyOf), nil
+	animations, dropped := resolveCopyActions(animations, copyOf)
+	kept := spans[:0]
+	for i, sp := range spans {
+		if !dropped[i] {
+			kept = append(kept, sp)
+		}
+	}
+	return animations, kept, nil
 }
 
 // resolveClsn returns the boxes of the frame being appended: a pending bare
@@ -341,10 +406,11 @@ const copyChainLimit = 8
 // resolveCopyActions gives each Copy Action action the frames of the action
 // it names, following a copy of a copy up to 8 links, as Ikemen GO's
 // resolveCopyAction does (anim.go:1386-1424); one whose target is missing,
-// itself or too far down the chain is dropped.
-func resolveCopyActions(animations []Animation, copyOf map[int]int) []Animation {
+// itself or too far down the chain is dropped. It returns the kept actions
+// and the indexes (in animations) of the dropped ones.
+func resolveCopyActions(animations []Animation, copyOf map[int]int) ([]Animation, map[int]bool) {
 	if len(copyOf) == 0 {
-		return animations
+		return animations, nil
 	}
 	byNumber := map[int]int{}
 	for i, a := range animations {
@@ -383,7 +449,7 @@ func resolveCopyActions(animations []Animation, copyOf map[int]int) []Animation 
 			kept = append(kept, a)
 		}
 	}
-	return kept
+	return kept, dropped
 }
 
 // interpolateDirectives lists the Ikemen GO ".air" Interpolate directive
@@ -442,14 +508,15 @@ func parseClsnDeclarationHeader(line string) (declType string, count int, ok boo
 // its optional [n] places it, else (or when n is out of range or taken) the
 // first free slot; the first other line ends the boxes and is read again
 // as content. Boxes the declaration counts but the file lacks stay empty
-// (Ikemen GO warns and keeps the action). It returns the boxes and the
-// index of the last line consumed.
-func readClsnBoxes(lines []string, at, count int) ([]ClsnBox, int) {
-	boxes := []ClsnBox{} // count is untrusted: grown as boxes are read
-	filled := []bool{}
+// (Ikemen GO warns and keeps the action). It returns the boxes, the line
+// that filled each box slot (-1 for an empty one) and the index of the last
+// line consumed.
+func readClsnBoxes(lines []string, at, count int) (boxes []ClsnBox, boxLines []int, last int) {
+	boxes = []ClsnBox{} // count is untrusted: grown as boxes are read
+	boxLines = []int{}
 	slot := func(n int) int {
 		for len(boxes) <= n {
-			boxes, filled = append(boxes, ClsnBox{}), append(filled, false)
+			boxes, boxLines = append(boxes, ClsnBox{}), append(boxLines, -1)
 		}
 		return n
 	}
@@ -469,18 +536,18 @@ func readClsnBoxes(lines []string, at, count int) ([]ClsnBox, int) {
 			break
 		}
 		n := clsnBoxIndex(line[:eq])
-		if n < 0 || n >= count || (n < len(filled) && filled[n]) {
-			n = firstFree(filled, count)
+		if n < 0 || n >= count || (n < len(boxLines) && boxLines[n] >= 0) {
+			n = firstFree(boxLines, count)
 		}
 		slot(n)
 		boxes[n] = ClsnBox{Left: lenientInt(values[0]), Top: lenientInt(values[1]), Right: lenientInt(values[2]), Bottom: lenientInt(values[3])}
-		filled[n] = true
+		boxLines[n] = i
 		read++
 	}
 	if read > 0 {
 		slot(count - 1)
 	}
-	return boxes, i - 1
+	return boxes, boxLines, i - 1
 }
 
 // clsnBoxIndex is the [n] of a box line's left side, -1 without a valid one.
@@ -501,9 +568,9 @@ func clsnBoxIndex(left string) int {
 }
 
 // firstFree is the first slot of count not filled yet.
-func firstFree(filled []bool, count int) int {
+func firstFree(boxLines []int, count int) int {
 	for k := range count {
-		if k >= len(filled) || !filled[k] {
+		if k >= len(boxLines) || boxLines[k] < 0 {
 			return k
 		}
 	}

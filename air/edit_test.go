@@ -457,3 +457,103 @@ func TestParse_VeryLongLine_IsReadNotRejected(t *testing.T) {
 		t.Errorf("expected 1 animation with 1 frame, got %+v", animations)
 	}
 }
+
+func TestSerializeEditedKeepsCopyActionBlocksVerbatimWhenAnotherActionChanges(t *testing.T) {
+	src := "[Begin Action 0]\n0,0, 0,0, 5\n0,1, 0,0, 5\n\n" +
+		"[Begin Action 1]\n1,0, 0,0, 3\n\n" +
+		"[Begin Action 2]\nCopy Action 0\n2,0, 0,0, 9\n\n" +
+		"[Begin Action 3]\nCopy Action 99\n3,0, 0,0, 7\n\n" +
+		"[Begin Action 4]\nCopy Action 1\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].Frames[0].Time = 9
+		return a
+	})
+	want := "[Begin Action 0]\n0,0, 0,0, 9\n0,1, 0,0, 5\n\n" +
+		"[Begin Action 1]\n1,0, 0,0, 3\n\n" +
+		"[Begin Action 2]\nCopy Action 0\n2,0, 0,0, 9\n\n" +
+		"[Begin Action 3]\nCopy Action 99\n3,0, 0,0, 7\n\n" +
+		"[Begin Action 4]\nCopy Action 1\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedOfACopyActionRegeneratesItAsExplicitFrames(t *testing.T) {
+	src := "[Begin Action 6]\n6,0, 0,0, 10\n\n[Begin Action 7]\nCopy Action 6\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[1].Frames[0].Time = 20
+		return a
+	})
+	want := "[Begin Action 6]\n6,0, 0,0, 10\n\n[Begin Action 7]\n6,0, 0,0, 20\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedKeepsLoopstartPrefixInterpolateCommentsAndSkippedLines(t *testing.T) {
+	src := "[Begin Action 0]\n; keep me\nInterpolate Offset\njunk line\n1,2,3\n0,0, 0,0, 5 ; a\nLoopstart:\n0,1, 0,0, 5\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].Frames[1].Time = 8
+		return a
+	})
+	want := "[Begin Action 0]\n; keep me\nInterpolate Offset\njunk line\n1,2,3\n0,0, 0,0, 5 ; a\nLoopstart:\n0,1, 0,0, 8\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedClsnBoxWithOutOfOrderIndicesRewritesItsOwnLine(t *testing.T) {
+	src := "[Begin Action 0]\nClsn2: 2\n Clsn2[1] = 5,6,7,8\n Clsn2[0] = 1,2,3,4\n0,0, 0,0, 5\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].Frames[0].Clsn2[0] = ClsnBox{Left: 9, Top: 9, Right: 9, Bottom: 9}
+		return a
+	})
+	want := "[Begin Action 0]\nClsn2: 2\n Clsn2[1] = 5,6,7,8\n Clsn2[0] = 9,9,9,9\n0,0, 0,0, 5\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedClsnBoxWithDuplicateIndexAndBlankLineRewritesItsOwnLine(t *testing.T) {
+	// The second Clsn2[1] takes the first free slot, box 0.
+	src := "[Begin Action 0]\nClsn2: 2\nClsn2[1] = 1,2,3,4\n\nClsn2[1] = 5,6,7,8\n0,0, 0,0, 5\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].Frames[0].Clsn2[0] = ClsnBox{Left: 9, Top: 9, Right: 9, Bottom: 9}
+		return a
+	})
+	want := "[Begin Action 0]\nClsn2: 2\nClsn2[1] = 1,2,3,4\n\nClsn2[1] = 9,9,9,9\n0,0, 0,0, 5\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedClsnBoxMissingItsLineRegeneratesTheAction(t *testing.T) {
+	src := "[Begin Action 0]\nClsn2: 2\nClsn2[0] = 1,2,3,4\n0,0, 0,0, 5\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].Frames[0].Clsn2[1] = ClsnBox{Left: 9, Top: 9, Right: 9, Bottom: 9}
+		return a
+	})
+	re, err := Parse(strings.NewReader(got))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(re) != 1 || !slices.Equal(re[0].Frames[0].Clsn2, []ClsnBox{{1, 2, 3, 4}, {9, 9, 9, 9}}) {
+		t.Errorf("reparsed %+v from %q", re, got)
+	}
+}
+
+func TestSerializeEditedFrameInsertedAboveClsnBlockBeforeClsnDefaultKeepsItsBoxes(t *testing.T) {
+	src := "[Begin Action 0]\nClsn1: 1\n Clsn1[0] = 1,2,3,4\nClsn2Default: 1\n Clsn2[0] = 5,6,7,8\n0,0, 0,0, 5\n"
+	inserted := Frame{Group: 7, Time: 4, Clsn2: []ClsnBox{{5, 6, 7, 8}}}
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].Frames = append([]Frame{inserted}, a[0].Frames...)
+		return a
+	})
+	re, err := Parse(strings.NewReader(got))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(re) != 1 || len(re[0].Frames) != 2 || !frameEqual(re[0].Frames[0], inserted) {
+		t.Errorf("reparsed %+v from %q", re, got)
+	}
+}

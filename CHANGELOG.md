@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Saving an edited animation file now changes only what was edited. Before, a file holding a `Copy Action` that cannot be resolved could not be saved at all, and an edit could corrupt a `Copy Action` line. An edit could also drop the comments and `Interpolate` lines of an action written with `Loopstart:`, or with lines the reader skips. Changing one collision box could rewrite the wrong one when the boxes were not listed in order, and a frame added before the first one could lose a default collision box.
+
 ## [0.29.0] - 2026-12-08
 
 ### Changed

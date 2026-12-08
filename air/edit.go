@@ -10,9 +10,13 @@ import (
 	"strings"
 )
 
-// blockSpan locates an explicit per-frame "ClsnN: count" declaration; its
-// count box lines follow on the next lines.
-type blockSpan struct{ decl, count int }
+// blockSpan locates an explicit per-frame "ClsnN: count" declaration and the
+// box lines that follow it.
+type blockSpan struct {
+	decl  int
+	count int   // lines consumed after the declaration
+	lines []int // source line that filled each box slot, -1 for an empty slot
+}
 
 // frameSpan locates one frame in the source.
 type frameSpan struct {
@@ -63,94 +67,13 @@ func isTrivia(line string) bool {
 	return s == "" || strings.HasPrefix(s, ":")
 }
 
-// indexSource scans source with the same line classification Parse uses and
-// returns the span of each recognized action, in file order.
-func indexSource(source []byte) []actionSpan {
-	lines := splitLines(source)
-
-	// headers lists every bracket header line, recognized or not.
-	type header struct {
-		line   int
-		action bool
+// trivStart walks back from line over the comment/blank lines directly
+// above it, down to floor.
+func trivStart(lines []string, line, floor int) int {
+	for line > floor && isTrivia(lines[line-1]) {
+		line--
 	}
-	var headers []header
-	for i := 0; i < len(lines); i++ {
-		s := stripComment(lineContent(lines[i]))
-		if strings.HasPrefix(s, "[") {
-			_, isHeader := parseActionHeader(s)
-			headers = append(headers, header{i, isHeader})
-			continue
-		}
-		if _, count, ok := parseClsnDeclarationHeader(s); ok {
-			_, i = readClsnBoxes(lines, i, count) // the box lines are consumed with their declaration
-		}
-	}
-
-	// trivStart walks back from line over the comment/blank lines directly above it.
-	trivStart := func(line, floor int) int {
-		for line > floor && isTrivia(lines[line-1]) {
-			line--
-		}
-		return line
-	}
-
-	var spans []actionSpan
-	for h, hd := range headers {
-		if !hd.action {
-			continue
-		}
-		floor := 0
-		if h > 0 {
-			floor = headers[h-1].line + 1
-		}
-		limit := len(lines)
-		if h+1 < len(headers) {
-			limit = headers[h+1].line
-		}
-		sp := actionSpan{header: hd.line, start: trivStart(hd.line, floor), loopLine: -1}
-		sp.end = trivStart(limit, hd.line+1)
-		var pending [2]*blockSpan
-		var def [2][]ClsnBox
-		markers := 0
-		for i := hd.line + 1; i < sp.end; i++ {
-			s := stripComment(lineContent(lines[i]))
-			if s == "" || strings.HasPrefix(s, ":") || isInterpolateDirective(s) {
-				continue
-			}
-			if strings.EqualFold(s, "loopstart") {
-				markers++
-				sp.loopLine, sp.loopPos = i, len(sp.frames)
-				continue
-			}
-			if declType, count, ok := parseClsnDeclarationHeader(s); ok {
-				idx := int(declType[4] - '1')
-				boxes, last := readClsnBoxes(lines[:sp.end], i, count)
-				if strings.HasSuffix(declType, "Default") {
-					def[idx] = boxes
-				} else {
-					if pending[idx] != nil {
-						sp.ambiguous = true
-					}
-					pending[idx] = &blockSpan{i, last - i}
-				}
-				i = last
-				continue
-			}
-			fs := frameSpan{line: i, start: i, blocks: pending, def: def}
-			for _, b := range pending {
-				if b != nil && b.decl < fs.start {
-					fs.start = b.decl
-				}
-			}
-			pending = [2]*blockSpan{}
-			sp.frames = append(sp.frames, fs)
-		}
-		if pending[0] != nil || pending[1] != nil || markers > 1 {
-			sp.ambiguous = true
-		}
-		spans = append(spans, sp)
-	}
-	return spans
+	return line
 }
 
 func frameEqual(a, b Frame) bool {
@@ -224,6 +147,10 @@ type textEdit struct {
 //     the frame count also changes, or the action has several markers or
 //     stacked/dangling explicit blocks. Interpolate lines and Clsn defaults
 //     inside it are then not carried over.
+//   - A "Copy Action N" block stays verbatim while that action is unchanged,
+//     even when its target changes; an edit of the copy action itself
+//     regenerates it as explicit frames. A copy Parse drops (missing target,
+//     self copy, chain too long) belongs to no action and stays verbatim.
 //   - Preamble and embedded non-action bracket sections stay verbatim.
 //
 // Generated lines use the file's dominant line ending (CRLF or LF).
@@ -500,13 +427,13 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 		case len(sp.frames) > 0:
 			first := sp.frames[0].start
 			if sp.loopLine >= 0 && sp.loopPos == 0 && sp.loopLine < first {
-				// shortcut: a Clsn*Default between the marker and frame 0 would
-				// not apply to a frame placed above it, so regenerate; upgrade by
-				// computing the defaults in effect at the insertion line.
-				if v.defaultBetween(sp.loopLine, sp.frames[0].line) {
-					return nil, false, nil
-				}
 				first = sp.loopLine // stay above the marker that precedes the old first frame
+			}
+			// shortcut: a Clsn*Default between the insertion line and frame 0
+			// would not apply to a frame placed above it, so regenerate; upgrade
+			// by computing the defaults in effect at the insertion line.
+			if v.defaultBetween(first-1, sp.frames[0].line) {
+				return nil, false, nil
 			}
 			at, def = v.off(first), sp.frames[0].def
 		default:
@@ -578,7 +505,10 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 					if oldB[i] == newB[i] {
 						continue
 					}
-					ln := blk.decl + 1 + i
+					ln := blk.lines[i]
+					if ln < 0 {
+						return nil, false, nil // the slot has no line to rewrite
+					}
 					head, tail := splitTail(v.lines[ln])
 					eq := strings.IndexByte(head, '=')
 					if eq < 0 {

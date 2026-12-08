@@ -1,7 +1,6 @@
 package air
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 )
@@ -38,12 +37,12 @@ func ParseDocument(r io.Reader) (*Document, error) {
 		return nil, fmt.Errorf("air: reading document source: %w", err)
 	}
 
-	animations, err := Parse(bytes.NewReader(source))
+	animations, spans, err := parseSource(source)
 	if err != nil {
 		return nil, err
 	}
 
-	return &Document{Animations: animations, source: source, spans: indexSource(source)}, nil
+	return &Document{Animations: animations, source: source, spans: spans}, nil
 }
 
 // Serialize writes the Document's retained source back out to w verbatim,
