@@ -294,3 +294,24 @@ Pose3D: hit_stand_light, 3, 3
   "animations": [{ "name": "idle" }, { "name": "hit_stand_light" }]
 }
 ```
+
+## 8. Asset budget
+
+Version 1 bounds what a character's model may cost. Per character:
+
+- at most 20 000 triangles, over all its meshes;
+- at most 64 joints in the skin;
+- at most 4 textures, each at most 1024×1024 pixels.
+
+A renderer may refuse a model over this budget. `game` does.
+
+Why these numbers. The reference low-end machine is a Radeon Vega Mobile
+iGPU with 2 GiB of shared memory (roadmap decision `028`). A 3D-vs-3D match
+must hold 60 fps at 1080p on it, and two characters at the budget leave room
+for the stage and the rest of the frame. The joints are bounded by OpenGL
+ES 3, which guarantees only 256 vertex uniform vectors: with one 3×4 matrix
+(3 vectors) per joint, 64 joints take 192 of them and leave the rest for the
+other uniforms.
+
+The reference fixture `testdata/3d/mannequin` has 13 743 triangles, 53 joints
+and no texture, so it fits.
