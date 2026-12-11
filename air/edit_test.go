@@ -329,25 +329,67 @@ func TestSerializeEditedBoxAddedToFrameWithoutDefaultGetsOwnBlockAboveIt(t *test
 	}
 }
 
-func TestSerializeEditedLoopStartMovedToTheEndPlacesMarkerAfterLastFrame(t *testing.T) {
+func TestSerializeEditedLoopStartMovedPastTheLastFrameWritesNoMarker(t *testing.T) {
+	// Ikemen GO ignores a marker after the last frame (anim.go:440-442), so
+	// none is written, as in Serialize.
 	src := "[Begin Action 0]\n0,0, 0,0, 1\n0,1, 0,0, 1\n"
 	got := editedOutput(t, src, func(a []Animation) []Animation {
 		a[0].LoopStart = 2
 		return a
 	})
-	want := "[Begin Action 0]\n0,0, 0,0, 1\n0,1, 0,0, 1\nLoopstart\n"
+	if got != src {
+		t.Errorf("got %q\nwant %q", got, src)
+	}
+}
+
+const trailingMarkerSrc = "[Begin Action 0]\nInterpolate Offset\n0,0, 0,0, 1 ;c\n0,1, 0,0, 1\nLoopstart\n"
+
+func TestSerializeEditedFrameOfActionWithLoopstartAfterLastFrameKeepsTheMarker(t *testing.T) {
+	got := editedOutput(t, trailingMarkerSrc, func(a []Animation) []Animation {
+		a[0].Frames[0].Time = 9
+		return a
+	})
+	want := "[Begin Action 0]\nInterpolate Offset\n0,0, 0,0, 9 ;c\n0,1, 0,0, 1\nLoopstart\n"
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
 
-func TestSerializeEditedAmbiguousActionWithTwoLoopstartsIsRegenerated(t *testing.T) {
+func TestSerializeEditedAppendedFrameOfActionWithLoopstartAfterLastFrameKeepsItsLines(t *testing.T) {
+	got := editedOutput(t, trailingMarkerSrc, func(a []Animation) []Animation {
+		a[0].Frames = append(a[0].Frames, Frame{Group: 0, Image: 2, Time: 3})
+		return a
+	})
+	for _, kept := range []string{"Interpolate Offset\n", "0,0, 0,0, 1 ;c\n", "0,2, 0,0, 3\n"} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("got %q, want it to contain %q", got, kept)
+		}
+	}
+	reparsed, err := Parse(strings.NewReader(got))
+	if err != nil || len(reparsed) != 1 || len(reparsed[0].Frames) != 3 || reparsed[0].LoopStart != 0 {
+		t.Errorf("reparse = %+v, %v; want 3 frames, LoopStart 0", reparsed, err)
+	}
+}
+
+func TestSerializeEditedFrameOfActionWithTwoLoopstartsIsRegenerated(t *testing.T) {
 	src := "[Begin Action 0] ;h\nLoopstart\n0,0, 0,0, 1 ;keep?\nLoopstart\n0,1, 0,0, 1\n"
 	got := editedOutput(t, src, func(a []Animation) []Animation {
 		a[0].Frames[0].Time = 9
 		return a
 	})
 	want := "[Begin Action 0]\n0,0, 0,0, 9\nLoopstart\n0,1, 0,0, 1\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedLoopStartOfActionWithTwoLoopstartsIsRegenerated(t *testing.T) {
+	src := "[Begin Action 0] ;h\nLoopstart\n0,0, 0,0, 1 ;keep?\nLoopstart\n0,1, 0,0, 1\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].LoopStart = 0
+		return a
+	})
+	want := "[Begin Action 0]\n0,0, 0,0, 1\n0,1, 0,0, 1\n"
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
@@ -555,5 +597,35 @@ func TestSerializeEditedFrameInsertedAboveClsnBlockBeforeClsnDefaultKeepsItsBoxe
 	}
 	if len(re) != 1 || len(re[0].Frames) != 2 || !frameEqual(re[0].Frames[0], inserted) {
 		t.Errorf("reparsed %+v from %q", re, got)
+	}
+}
+
+const filledActionSrc = "[Begin Action 1] ;empty\n[Begin Action 2]\n5,0, 0,0, 3\n"
+
+func TestSerializeEditedNoOpOnFilledEmptyActionIsByteExact(t *testing.T) {
+	got := editedOutput(t, filledActionSrc, func(a []Animation) []Animation { return a })
+	if got != filledActionSrc {
+		t.Errorf("got %q, want the source unchanged", got)
+	}
+}
+
+func TestSerializeEditedFilledEmptyActionRoundTripsToTheEditedAnimations(t *testing.T) {
+	doc, err := ParseDocument(strings.NewReader(filledActionSrc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := doc.Animations
+	edited[0].Frames[0].Time = 8
+	edited[1].Frames[0].Time = 8
+	var buf bytes.Buffer
+	if err := doc.SerializeEdited(&buf, edited); err != nil {
+		t.Fatal(err)
+	}
+	reparsed, err := Parse(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.EqualFunc(reparsed, edited, animationEqual) {
+		t.Errorf("reparsed %+v, want %+v", reparsed, edited)
 	}
 }

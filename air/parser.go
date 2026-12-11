@@ -3,7 +3,7 @@ package air
 import (
 	"fmt"
 	"io"
-	"regexp"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,11 +36,7 @@ func parseActionHeader(line string) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	n, err := parseLeadingInt(line[start:end])
-	if err != nil {
-		return 0, true
-	}
-	return n, true
+	return atoi(line[start:end]), true
 }
 
 // actionNumberSpan applies the header rule of parseActionHeader to line and
@@ -93,6 +89,17 @@ func actionNumberSpan(line string) (start, end int, ok bool) {
 // parseActionHeader) never fails the parse: it and the lines after it, up
 // to the next header, belong to no action and are skipped, as Ikemen GO
 // does (items 055, 075) — e.g. an embedded "[Statedef N]"/"[State N]" block.
+// Numbers are read as Ikemen GO's Atoi does (src/common.go:191-221): the
+// leading digits, 0 when there are none, clamped to int32. So a frame line
+// is never rejected for a bad field ("1, x, 0,0, 5" is a frame of image 0,
+// "Clsn2: 2 boxes" declares 2 boxes); only a line Ikemen GO skips is skipped:
+// one not starting with a digit or '-', or a frame line with fewer than 5
+// fields (anim.go:35-37). A Loopstart after the last frame leaves the loop
+// start in effect at the last frame (anim.go:383, 440-442), so LoopStart is
+// always before the last frame (0 for an action with none). An action with
+// no frame and no Copy Action takes the frames and loop start of the next
+// action in the file (anim.go:1341-1354); the last action stays empty. See
+// .vibe/decisions/037-air-actions-compiled-as-ikemen-go.md.
 // A line too long for a fixed buffer is read like any other. Only a reader
 // that fails outright makes Parse return an error.
 func Parse(r io.Reader) ([]Animation, error) {
@@ -127,6 +134,7 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 	var pendingBlocks [2]*blockSpan
 
 	markers := 0      // Loopstart lines of the current action
+	loopAtLast := 0   // LoopStart in effect when the last frame was read (Ikemen GO's ols)
 	lastBracket := -1 // line of the last bracket line, recognized or not
 
 	lines := splitLines(source)
@@ -138,6 +146,7 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 	addFrame := func(frame Frame, line int) {
 		frame.Clsn1, frame.Clsn2, pendingClsn1, pendingClsn2 = resolveClsn(defaultClsn1, defaultClsn2, pendingClsn1, pendingClsn2)
 		current.Frames = append(current.Frames, frame)
+		loopAtLast = current.LoopStart
 
 		fs := frameSpan{line: line, start: line, blocks: pendingBlocks, def: [2][]ClsnBox{defaultClsn1, defaultClsn2}}
 		for _, b := range pendingBlocks {
@@ -156,6 +165,11 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 			return
 		}
 		span.end = trivStart(lines, limit, span.header+1)
+		// A loop start not before the last frame falls back to the one in
+		// effect at the last frame (anim.go:383, 440-442).
+		if current.LoopStart >= len(current.Frames) && current.LoopStart > 0 {
+			current.LoopStart = loopAtLast
+		}
 		if pendingBlocks[0] != nil || pendingBlocks[1] != nil || markers > 1 {
 			span.ambiguous = true
 		}
@@ -194,6 +208,7 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 			pendingClsn1, pendingClsn2 = nil, nil
 			pendingBlocks = [2]*blockSpan{}
 			markers = 0
+			loopAtLast = 0
 			if !isHeader {
 				// Ikemen GO ends the current action at any line starting
 				// with '[' (src/anim.go:352) and only an exact "[Begin
@@ -261,6 +276,7 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 			var boxes []ClsnBox
 			var boxLines []int
 			boxes, boxLines, i = readClsnBoxes(lines, decl, count)
+			idx := int(declType[4] - '1')
 			switch declType {
 			case "Clsn1Default":
 				defaultClsn1 = boxes
@@ -271,8 +287,21 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 			case "Clsn2":
 				pendingClsn2 = boxes
 			}
-			if !strings.HasSuffix(declType, "Default") {
-				idx := int(declType[4] - '1')
+			if strings.HasSuffix(declType, "Default") {
+				// The declaration read last before a frame sets its boxes
+				// (anim.go:384-391, 419-435): a Default read after a bare
+				// block replaces it for that frame. The block's text then
+				// owns no frame, so an edit regenerates the action.
+				if pendingBlocks[idx] != nil {
+					span.ambiguous = true
+					pendingBlocks[idx] = nil
+				}
+				if idx == 0 {
+					pendingClsn1 = nil
+				} else {
+					pendingClsn2 = nil
+				}
+			} else {
 				if pendingBlocks[idx] != nil {
 					span.ambiguous = true
 				}
@@ -291,8 +320,8 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 		}
 
 		// Ikemen GO reads a frame only from a line starting with a digit or
-		// '-' and skips any other (anim.go:45-60); a frame line it cannot
-		// read is reported but not fatal there, and skipped here.
+		// '-' and skips any other (anim.go:45-60), as well as one with
+		// fewer than 5 fields (anim.go:35-37).
 		if line[0] != '-' && (line[0] < '0' || line[0] > '9') {
 			continue
 		}
@@ -304,6 +333,7 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 	}
 	closeAction(len(lines))
 
+	fillEmptyActions(animations, spans, copyOf)
 	animations, dropped := resolveCopyActions(animations, copyOf)
 	kept := spans[:0]
 	for i, sp := range spans {
@@ -400,6 +430,29 @@ func copyFrames(frames []Frame) []Frame {
 	return out
 }
 
+// fillEmptyActions gives each action with no frame and no Copy Action the
+// next action's frames, loop start and copy target, as Ikemen GO's
+// compileAction does (anim.go:1341-1354): the next action is the next valid
+// header in file order, itself already filled, so a run of empty actions
+// all take the first frames after it. The last action stays empty.
+// shortcut: the next action is taken by position, where Ikemen GO takes the
+// first action of a duplicated number; upgrade if a real file shows it.
+func fillEmptyActions(animations []Animation, spans []actionSpan, copyOf map[int]int) {
+	for i := len(animations) - 2; i >= 0; i-- {
+		_, isCopy := copyOf[i]
+		if len(animations[i].Frames) > 0 || isCopy {
+			continue
+		}
+		next := i + 1
+		animations[i].Frames = copyFrames(animations[next].Frames)
+		animations[i].LoopStart = animations[next].LoopStart
+		if target, nextIsCopy := copyOf[next]; nextIsCopy {
+			copyOf[i] = target
+		}
+		spans[i].ambiguous = true
+	}
+}
+
 // copyChainLimit is how many Copy Action links Ikemen GO follows.
 const copyChainLimit = 8
 
@@ -490,8 +543,8 @@ func parseClsnDeclarationHeader(line string) (declType string, count int, ok boo
 	if colon < 0 {
 		return "", 0, false
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(lower[colon+1:]))
-	if err != nil || n < 0 {
+	n := atoi(lower[colon+1:])
+	if n < 0 {
 		return "", 0, false
 	}
 	declType = "Clsn" + string(lower[4])
@@ -512,7 +565,11 @@ func parseClsnDeclarationHeader(line string) (declType string, count int, ok boo
 // that filled each box slot (-1 for an empty one) and the index of the last
 // line consumed.
 func readClsnBoxes(lines []string, at, count int) (boxes []ClsnBox, boxLines []int, last int) {
-	boxes = []ClsnBox{} // count is untrusted: grown as boxes are read
+	// shortcut: count is untrusted (Atoi clamps it to 2^31-1), so it is capped
+	// at the number of lines in the file, which no real block exceeds;
+	// upgrade if a truncated file must keep its full declared count.
+	count = min(count, len(lines))
+	boxes = []ClsnBox{} // grown as boxes are read
 	boxLines = []int{}
 	slot := func(n int) int {
 		for len(boxes) <= n {
@@ -540,7 +597,7 @@ func readClsnBoxes(lines []string, at, count int) (boxes []ClsnBox, boxLines []i
 			n = firstFree(boxLines, count)
 		}
 		slot(n)
-		boxes[n] = ClsnBox{Left: lenientInt(values[0]), Top: lenientInt(values[1]), Right: lenientInt(values[2]), Bottom: lenientInt(values[3])}
+		boxes[n] = ClsnBox{Left: atoi(values[0]), Top: atoi(values[1]), Right: atoi(values[2]), Bottom: atoi(values[3])}
 		boxLines[n] = i
 		read++
 	}
@@ -577,87 +634,56 @@ func firstFree(boxLines []int, count int) int {
 	return count - 1
 }
 
-// lenientInt is Ikemen GO's Atoi: the leading integer, 0 without one.
-func lenientInt(field string) int {
-	n, err := parseLeadingInt(field)
-	if err != nil {
+// atoi is Ikemen GO's Atoi (src/common.go:191-221): after trimming blanks,
+// an optional sign and the leading digits; no digit reads 0 and a value
+// beyond int32 is clamped to its bound.
+func atoi(field string) int {
+	field = strings.TrimSpace(field)
+	if field == "" {
 		return 0
 	}
-	return n
-}
-
-// leadingIntPattern matches an optionally-signed run of digits at the start
-// of a string, after leading whitespace.
-var leadingIntPattern = regexp.MustCompile(`^\s*[+-]?\d+`)
-
-// parseLeadingInt parses the leading integer of field, tolerating trailing
-// non-numeric content after it (e.g. "143 0" parses as 143). This mirrors
-// real MUGEN/Ikemen engines' own number parsing (Ikemen GO's Atoi, in
-// src/common.go, scans a leading digit run and stops at the first
-// non-digit character rather than requiring the whole field to be
-// numeric) — see item 048. A field with no usable leading digits at all
-// (e.g. "abc") still returns an error, distinguishing "trailing garbage
-// after a real number" from "not a number".
-func parseLeadingInt(field string) (int, error) {
-	if strings.TrimSpace(field) == "" {
-		// Ikemen GO's own Atoi (src/common.go) returns 0 for an empty/
-		// blank field rather than erroring. A required field can end up
-		// blank in a real-world file that is missing a comma, which
-		// shifts a later field's content into an earlier one and leaves
-		// this one empty (item 048's exact Goku/axl-kofa/baiken-kofa
-		// fixture: the shared frame line is missing the comma between
-		// Image and X, leaving Time blank).
-		return 0, nil
+	negative := field[0] == '-'
+	digits := field
+	if negative || field[0] == '+' {
+		digits = field[1:]
 	}
-	m := leadingIntPattern.FindString(field)
-	if m == "" {
-		return 0, fmt.Errorf("strconv.Atoi: parsing %q: invalid syntax", field)
+	limit := int64(math.MaxInt32)
+	if negative {
+		limit++ // -2147483648 is a valid int32
 	}
-	// m is a valid integer literal (optional sign + digits only), so this
-	// Atoi cannot fail.
-	return strconv.Atoi(strings.TrimSpace(m))
+	var n int64
+	for i := 0; i < len(digits) && digits[i] >= '0' && digits[i] <= '9'; i++ {
+		n = n*10 + int64(digits[i]-'0')
+		if n > limit && negative {
+			return math.MinInt32
+		}
+		if n > limit {
+			return math.MaxInt32
+		}
+	}
+	if negative {
+		return int(-n)
+	}
+	return int(n)
 }
 
 // parseFrameLine parses a frame line: "Group,Image, X,Y, Time[, Flip][,
 // Blend]". Flip and Blend are optional; a blank Flip field (e.g. an empty
-// token between two commas) is treated as FlipNone.
+// token between two commas) is treated as FlipNone. It fails only when the
+// line has fewer than 5 fields.
 func parseFrameLine(line string) (Frame, error) {
 	fields := strings.Split(line, ",")
 	if len(fields) < 5 {
 		return Frame{}, fmt.Errorf("malformed frame line %q: expected at least 5 comma-separated fields", line)
 	}
 
-	// Group/Image are not range-checked beyond being valid integers: real
-	// MUGEN/Ikemen engines treat *any* negative Group as "no sprite shown
-	// this frame" regardless of Image's value, and real-world .air files
-	// use varying negative values (-1, -2, -3, ...), not just the -1,-1
-	// convention. Frame.IsBlank() (Group < 0 || Image < 0) is the single
-	// recognition point for this state — see
-	// .vibe/decisions/014-blank-frame-sentinel-accepts-any-negative-value.md.
-	//
-	// Each field's leading integer is used even if non-numeric content
-	// trails it (item 048) — a field with no usable leading digits at all
-	// still returns the descriptive error below.
-	group, err := parseLeadingInt(fields[0])
-	if err != nil {
-		return Frame{}, fmt.Errorf("malformed frame line %q: invalid group: %w", line, err)
-	}
-	image, err := parseLeadingInt(fields[1])
-	if err != nil {
-		return Frame{}, fmt.Errorf("malformed frame line %q: invalid image: %w", line, err)
-	}
-	x, err := parseLeadingInt(fields[2])
-	if err != nil {
-		return Frame{}, fmt.Errorf("malformed frame line %q: invalid x: %w", line, err)
-	}
-	y, err := parseLeadingInt(fields[3])
-	if err != nil {
-		return Frame{}, fmt.Errorf("malformed frame line %q: invalid y: %w", line, err)
-	}
-	timeVal, err := parseLeadingInt(fields[4])
-	if err != nil {
-		return Frame{}, fmt.Errorf("malformed frame line %q: invalid time: %w", line, err)
-	}
+	// Every numeric field is read with Atoi (anim.go:58-70), which never
+	// fails: no digit reads 0 and the frame is kept. Group/Image are not
+	// range-checked: any negative Group means "no sprite shown" whatever
+	// Image holds, see .vibe/decisions/024 (Frame.IsBlank is the single
+	// recognition point). Only a line with fewer than 5 fields is dropped
+	// (anim.go:35-37).
+	group, image, x, y, timeVal := atoi(fields[0]), atoi(fields[1]), atoi(fields[2]), atoi(fields[3]), atoi(fields[4])
 
 	frame := Frame{Group: group, Image: image, X: x, Y: y, Time: timeVal}
 

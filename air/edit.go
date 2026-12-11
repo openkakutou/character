@@ -139,7 +139,8 @@ type textEdit struct {
 //     explicit blocks, never shared Default lines. An inserted frame goes
 //     right after its predecessor frame's line (or before the first frame),
 //     with explicit blocks only where its boxes differ from the Default in
-//     effect. A LoopStart change moves only the Loopstart marker line.
+//     effect. A LoopStart change moves only the Loopstart marker line; a
+//     marker after the last frame is never written (as in Serialize).
 //     Interpolate lines and comments stay where they are.
 //   - The whole action is regenerated with Serialize's text (keeping its
 //     leading comments) when the patch is ambiguous: boxes inherited from a
@@ -152,6 +153,9 @@ type textEdit struct {
 //     regenerates it as explicit frames. A copy Parse drops (missing target,
 //     self copy, chain too long) belongs to no action and stays verbatim.
 //   - Preamble and embedded non-action bracket sections stay verbatim.
+//
+// An action with no frame that is not the last cannot be written back: it
+// reads as the next action's frames, as in Ikemen GO (anim.go:1341-1354).
 //
 // Generated lines use the file's dominant line ending (CRLF or LF).
 func (d *Document) SerializeEdited(w io.Writer, animations []Animation) error {
@@ -393,26 +397,23 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 	markerStays := nu.LoopStart == 0
 	if sp.loopLine >= 0 {
 		if sp.loopPos == len(old.Frames) {
-			markerStays = nu.LoopStart == len(nu.Frames)
+			// A marker after the last frame reads as the loop start in
+			// effect at that frame (old.LoopStart): it stays while that holds.
+			markerStays = nu.LoopStart == old.LoopStart
 		} else {
 			j, ok := newIdx[sp.loopPos]
 			markerStays = ok && nu.LoopStart == j
 		}
 	}
 	if !markerStays {
-		if len(old.Frames) != len(nu.Frames) || nu.LoopStart > len(nu.Frames) {
+		if len(old.Frames) != len(nu.Frames) || nu.LoopStart >= len(nu.Frames) {
 			return nil, false, nil
 		}
 		if sp.loopLine >= 0 {
 			edits = append(edits, textEdit{v.off(sp.loopLine), v.off(sp.loopLine + 1), ""})
 		}
 		if nu.LoopStart > 0 {
-			var at int
-			if nu.LoopStart < len(sp.frames) {
-				at = v.off(sp.frames[nu.LoopStart].start)
-			} else {
-				at = v.off(sp.frames[len(sp.frames)-1].line + 1)
-			}
+			at := v.off(sp.frames[nu.LoopStart].start)
 			edits = append(edits, textEdit{at, at, v.lead(at) + "Loopstart" + v.eol})
 		}
 	}

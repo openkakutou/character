@@ -115,9 +115,9 @@ func TestSerialize_EmitsLoopstartMarker_AtMidAnimation(t *testing.T) {
 	}
 }
 
-func TestSerialize_LoopstartPastLastFrame_RoundTrips(t *testing.T) {
-	// LoopStart equal to len(Frames) is a valid edge case: the marker sits
-	// after the very last frame line, meaning the animation never loops.
+func TestSerialize_LoopstartPastLastFrame_WritesNoMarker(t *testing.T) {
+	// Ikemen GO ignores a Loopstart after the last frame (anim.go:440-442),
+	// so none is written and the action reads back looping from the start.
 	animations := []Animation{
 		{
 			Number: 5,
@@ -134,12 +134,9 @@ func TestSerialize_LoopstartPastLastFrame_RoundTrips(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	got, err := Parse(&buf)
-	if err != nil {
-		t.Fatalf("re-parsing serialized output failed: %v", err)
-	}
-	if got[0].LoopStart != 2 {
-		t.Errorf("expected LoopStart 2, got %d", got[0].LoopStart)
+	want := "[Begin Action 5]\n0,0, 0,0, 1\n0,1, 0,0, 1\n\n"
+	if buf.String() != want {
+		t.Errorf("got %q, want %q", buf.String(), want)
 	}
 }
 
@@ -198,5 +195,25 @@ func TestSerialize_ReturnsError_OnWriterFailure(t *testing.T) {
 	}
 	if !errors.Is(err, errBoom) {
 		t.Errorf("expected error to wrap the underlying writer failure, got: %v", err)
+	}
+}
+
+// An empty action that is not the last cannot be expressed: Ikemen GO gives
+// it the next action's frames (anim.go:1341-1354), so it reads back that way.
+func TestSerialize_EmptyActionBeforeAnother_ReadsBackWithTheNextActionFrames(t *testing.T) {
+	animations := []Animation{
+		{Number: 1},
+		{Number: 2, Frames: []Frame{{Group: 3, Image: 4, Time: 5}}},
+	}
+	var buf bytes.Buffer
+	if err := Serialize(&buf, animations); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Parse(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || len(got[0].Frames) != 1 || got[0].Frames[0].Group != 3 {
+		t.Errorf("got %+v, want action 1 to read back with action 2's frame", got)
 	}
 }

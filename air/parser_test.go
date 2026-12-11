@@ -840,3 +840,217 @@ func TestParse_CopyActionCopiesTheNamedAction(t *testing.T) {
 		}
 	}
 }
+
+// anim.go:58-70, common.go:191-221: every numeric field of a frame line is
+// read with Atoi, which gives 0 when there are no digits, so the frame stays.
+func TestParse_FrameLineFieldWithoutDigits_KeepsFrameReadingZero(t *testing.T) {
+	src := "[Begin Action 0]\n0,1, 0,0, 5\n7, y, 2,3, abc\n-x, 4, 0,0, 6\n0,2, 0,0, 7\n"
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames := animations[0].Frames
+	if len(frames) != 4 {
+		t.Fatalf("got %d frames, want 4: %+v", len(frames), frames)
+	}
+	if f := frames[1]; f.Group != 7 || f.Image != 0 || f.X != 2 || f.Y != 3 || f.Time != 0 {
+		t.Errorf("frame 1 = %+v, want group 7 image 0 x 2 y 3 time 0", f)
+	}
+	if f := frames[2]; f.Group != 0 || f.Image != 4 || f.Time != 6 {
+		t.Errorf("frame 2 = %+v, want group 0 image 4 time 6", f)
+	}
+	if f := frames[3]; f.Image != 2 || f.Time != 7 {
+		t.Errorf("frame 3 = %+v, want the next frame at index 3 (image 2, time 7)", f)
+	}
+}
+
+// anim.go:58-70: a field beyond int32 is clamped, not an error.
+func TestParse_FrameLineFieldBeyondInt32_ClampsLikeIkemenGO(t *testing.T) {
+	src := "[Begin Action 0]\n99999999999,-99999999999, 0,0, 5\n"
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := animations[0].Frames[0]
+	if f.Group != 2147483647 || f.Image != -2147483648 {
+		t.Errorf("group %d image %d, want 2147483647 and -2147483648", f.Group, f.Image)
+	}
+}
+
+// anim.go:58-62: fewer than 5 fields is the only frame line Ikemen GO drops.
+func TestParse_FrameLineWithFewerThanFiveFields_IsSkipped(t *testing.T) {
+	src := "[Begin Action 0]\n0,1, 0,0\n0,2, 0,0, 5\n"
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(animations[0].Frames) != 1 || animations[0].Frames[0].Image != 2 {
+		t.Errorf("frames = %+v, want only the 5-field line", animations[0].Frames)
+	}
+}
+
+// anim.go:411: the Clsn count is read with Atoi, so "2 boxes" declares 2.
+func TestParse_ClsnCountWithTrailingText_DeclaresThatManyBoxes(t *testing.T) {
+	src := "[Begin Action 0]\nClsn2: 2 boxes\n Clsn2[0] = 1,2,3,4\n Clsn2[1] = 5,6,7,8\n0,0, 0,0, 5\n"
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := animations[0].Frames[0].Clsn2
+	want := []ClsnBox{{Left: 1, Top: 2, Right: 3, Bottom: 4}, {Left: 5, Top: 6, Right: 7, Bottom: 8}}
+	if !slices.Equal(got, want) {
+		t.Errorf("Clsn2 = %+v, want %+v", got, want)
+	}
+}
+
+// anim.go:383, 440-442: a loop start that is not before the last frame is
+// replaced by the loop start in effect when the last frame was read.
+func TestParse_LoopstartAfterLastFrame_KeepsLoopStartOfLastFrame(t *testing.T) {
+	cases := map[string]struct {
+		body string
+		want int
+	}{
+		"only marker after the last frame": {"0,0, 0,0, 1\n0,1, 0,0, 1\nLoopstart\n", 0},
+		"earlier marker then one after":    {"0,0, 0,0, 1\nLoopstart\n0,1, 0,0, 1\n0,2, 0,0, 1\nLoopstart\n", 1},
+		"marker before the last frame":     {"0,0, 0,0, 1\n0,1, 0,0, 1\nLoopstart\n0,2, 0,0, 1\n", 2},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			animations, err := Parse(strings.NewReader("[Begin Action 0]\n" + c.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := animations[0].LoopStart; got != c.want {
+				t.Errorf("LoopStart = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+// anim.go:1341-1354: an action with no frame and no Copy Action takes the
+// frames of the next action in the file, itself resolved; the last one stays empty.
+func TestParse_ActionWithoutFrames_TakesNextActionFrames(t *testing.T) {
+	src := "[Begin Action 1]\n; nothing\n" +
+		"[Begin Action 2]\n" +
+		"[Statedef 9]\n" +
+		"[Begin Action 3]\n5,0, 0,0, 3\nLoopstart\n5,1, 0,0, 4\n" +
+		"[Begin Action 4]\n"
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byNumber := map[int]Animation{}
+	for _, a := range animations {
+		byNumber[a.Number] = a
+	}
+	for _, n := range []int{1, 2, 3} {
+		a := byNumber[n]
+		if len(a.Frames) != 2 || a.Frames[0].Group != 5 || a.Frames[1].Image != 1 || a.LoopStart != 1 {
+			t.Errorf("action %d = %+v, want action 3's two frames and loop start 1", n, a)
+		}
+	}
+	if a, ok := byNumber[4]; !ok || len(a.Frames) != 0 {
+		t.Errorf("action 4 = %+v (kept %v), want kept and empty (no action after it)", a, ok)
+	}
+}
+
+// anim.go:1352: the copy flag travels with the frames taken from a Copy Action.
+func TestParse_ActionWithoutFrames_BeforeCopyAction_CopiesTheSameTarget(t *testing.T) {
+	src := "[Begin Action 1]\n7,0, 0,0, 3\n" +
+		"[Begin Action 5]\n8,0, 0,0, 3\n" +
+		"[Begin Action 2]\n" +
+		"[Begin Action 3]\nCopy Action 1\n"
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(animations) != 4 {
+		t.Fatalf("animations = %+v, want 4", animations)
+	}
+	for _, i := range []int{2, 3} {
+		a := animations[i]
+		if len(a.Frames) != 1 || a.Frames[0].Group != 7 {
+			t.Errorf("action %d = %+v, want action 1's frame (group 7), not action 5's", a.Number, a)
+		}
+	}
+}
+
+// The next action is the next in the file, not the next number.
+func TestParse_ActionWithoutFrames_TakesNextActionInFileOrder(t *testing.T) {
+	src := "[Begin Action 9]\n[Begin Action 2]\n4,0, 0,0, 3\n"
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(animations) != 2 || len(animations[0].Frames) != 1 || animations[0].Frames[0].Group != 4 {
+		t.Errorf("animations = %+v, want action 9 to hold action 2's frame", animations)
+	}
+}
+
+// anim.go:411-414, 419-435: a count with no digit reads 0, a declaration of
+// no box that still replaces the Default for the next frame.
+func TestParse_ClsnCountWithoutDigitsAfterDefault_DeclaresNoBoxForNextFrame(t *testing.T) {
+	src := "[Begin Action 0]\nClsn2Default: 1\n Clsn2[0] = 1,1,1,1\nClsn2: abc\n0,0, 0,0, 1\n0,1, 0,0, 1\n"
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := animations[0].Frames
+	if len(f[0].Clsn2) != 0 || len(f[1].Clsn2) != 1 {
+		t.Errorf("Clsn2 per frame = %+v, %+v; want none, then the Default box", f[0].Clsn2, f[1].Clsn2)
+	}
+}
+
+// anim.go:384-391, 419-435: the declaration read last before a frame sets its boxes.
+func TestParse_ClsnDefaultAfterBareBlock_WinsForTheFrame(t *testing.T) {
+	src := "[Begin Action 0]\nClsn2: 1\n Clsn2[0] = 1,1,1,1\nClsn2Default: 1\n Clsn2[0] = 2,2,2,2\n0,0, 0,0, 1\n0,1, 0,0, 1\n"
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ClsnBox{{2, 2, 2, 2}}
+	for i, f := range animations[0].Frames {
+		if !slices.Equal(f.Clsn2, want) {
+			t.Errorf("frame %d Clsn2 = %+v, want %+v", i, f.Clsn2, want)
+		}
+	}
+}
+
+func TestParse_BareBlockAfterClsnDefault_WinsForOneFrameOnly(t *testing.T) {
+	src := "[Begin Action 0]\nClsn2Default: 1\n Clsn2[0] = 2,2,2,2\nClsn2: 1\n Clsn2[0] = 1,1,1,1\n0,0, 0,0, 1\n0,1, 0,0, 1\n"
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := animations[0].Frames
+	if !slices.Equal(f[0].Clsn2, []ClsnBox{{1, 1, 1, 1}}) || !slices.Equal(f[1].Clsn2, []ClsnBox{{2, 2, 2, 2}}) {
+		t.Errorf("Clsn2 per frame = %+v, %+v; want the bare box, then the Default", f[0].Clsn2, f[1].Clsn2)
+	}
+}
+
+// A declared count is untrusted: it must not size the boxes.
+func TestParse_HostileClsnCountWithOneBoxLine_StaysBounded(t *testing.T) {
+	src := "[Begin Action 0]\nClsn1: 9999999999\n Clsn1[0] = 1,2,3,4\n0,0, 0,0, 1\n" +
+		"Clsn2: 5\n Clsn2[2000000000] = 1,2,3,4\n0,1, 0,0, 1\n"
+	animations, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := animations[0].Frames
+	if len(f) != 2 || len(f[0].Clsn1) > 100 || len(f[1].Clsn2) > 100 || f[0].Clsn1[0] != (ClsnBox{1, 2, 3, 4}) {
+		t.Errorf("frames = %+v, want a few boxes at most with the box line read", f)
+	}
+}
+
+func TestAtoi_ReadsLikeIkemenGO(t *testing.T) {
+	cases := map[string]int{
+		"2147483647": 2147483647, "2147483648": 2147483647,
+		"-2147483648": -2147483648, "-2147483649": -2147483648,
+		"+5": 5, "-5x": -5, "  7 ": 7, "": 0, "x": 0, "-": 0, "12 3": 12,
+	}
+	for in, want := range cases {
+		if got := atoi(in); got != want {
+			t.Errorf("atoi(%q) = %d, want %d", in, got, want)
+		}
+	}
+}

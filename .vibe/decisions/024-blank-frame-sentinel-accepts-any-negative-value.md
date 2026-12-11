@@ -1,6 +1,6 @@
 ---
 date: 2026-08-10
-status: accepted
+status: superseded by 037
 ---
 # Blank-frame sentinel: any negative Group/Image, not just exactly -1
 

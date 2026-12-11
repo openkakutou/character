@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Character animations are read as Ikemen GO reads them: an animation with no frame plays the next animation of the file, a loop start written after the last frame loops where Ikemen GO loops, a frame field or collision-box count that is not a plain number is read the way Ikemen GO reads it instead of dropping the frame, and when two collision-box declarations precede a frame the last one wins. A huge declared box count no longer exhausts memory, and editing an animation whose loop start follows its last frame keeps its other lines.
+
 ## [0.29.3] - 2026-12-11
 
 ### Fixed

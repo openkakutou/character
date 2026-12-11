@@ -11,13 +11,18 @@ import (
 // This is a first-pass write path: it does not attempt a byte-exact
 // round-trip of any original file's formatting or comments (a separate,
 // not-yet-implemented concern) — it only guarantees valid, readable output
-// that Parse reads back into an equivalent []Animation. Because Frame's
+// that Parse reads back into an equivalent []Animation, with one exception: an
+// action with no frame that is not the last reads back with the next action's
+// frames, as in Ikemen GO (anim.go:1341-1354), which cannot express it. Because Frame's
 // Clsn1/Clsn2 already hold each frame's fully resolved collision boxes (see
 // .vibe/decisions/001-frame-clsn-boxes-pre-resolved.md), boxes are always
 // written per frame rather than reconstructing a
 // Clsn1Default/Clsn2Default an original file might have used. A Loopstart
 // marker is written only when LoopStart is non-zero, since the zero value
-// already matches .air's own default of looping to the first frame.
+// already matches .air's own default of looping to the first frame. A
+// LoopStart past the last frame writes no marker: Ikemen GO ignores a
+// Loopstart after the last frame (anim.go:440-442), so Parse never returns
+// one and such a marker would not read back as written.
 func Serialize(w io.Writer, animations []Animation) error {
 	for _, animation := range animations {
 		if _, err := fmt.Fprintf(w, "[Begin Action %d]\n", animation.Number); err != nil {
@@ -38,15 +43,6 @@ func Serialize(w io.Writer, animations []Animation) error {
 			}
 			if err := writeFrameLine(w, frame); err != nil {
 				return fmt.Errorf("air: writing action %d frame %d line: %w", animation.Number, i, err)
-			}
-		}
-
-		// LoopStart may point past the last frame (the animation never
-		// visibly loops); that marker has no frame line to precede, so it
-		// is written once the frame loop above is done.
-		if animation.LoopStart != 0 && animation.LoopStart == len(animation.Frames) {
-			if _, err := fmt.Fprintln(w, "Loopstart"); err != nil {
-				return fmt.Errorf("air: writing Loopstart marker for action %d: %w", animation.Number, err)
 			}
 		}
 
