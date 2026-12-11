@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/openkakutou/character/air"
 	"github.com/openkakutou/character/cmd"
@@ -29,6 +30,8 @@ import (
 // turn, the role of Ikemen GO's motif and data folders: that is where the
 // engine's common1.cns is found. A state file found nowhere, or unparseable,
 // does not fail the load: it is reported in Character.StateErrors.
+// The .def path and the search dirs are trusted roots: neither is checked for
+// symbolic links, only what a reference reaches below them is.
 // Referenced file paths are resolved relative to the directory containing path itself, matching
 // CharacterInfo's own documented convention and real MUGEN/Ikemen character
 // folder layout.
@@ -53,8 +56,8 @@ func Load(path string, searchDirs ...string) (*Character, error) {
 // it references (.air, .sff, .snd, .cmd, .cns, .zss, ...) is resolved
 // relative to the .def's directory, with Windows backslashes accepted and
 // the case-insensitive per-component fallback of backlog item 050. A
-// reference that leaves the root of fsys (a leading "..") is reported as a
-// missing file. searchDirs are slash-separated folders inside fsys, searched
+// reference that leaves its folder (a leading "..") is an error saying so.
+// name and searchDirs are trusted roots. searchDirs are slash-separated folders inside fsys, searched
 // like Load's. Errors follow Load's. See backlog item 084.
 func LoadFS(fsys fs.FS, name string, searchDirs ...string) (*Character, error) {
 	return loadFrom(fsFiles{fsys}, name, path.Dir(name), searchDirs)
@@ -118,12 +121,7 @@ func loadFrom(files fileAccess, defPath, dir string, searchDirs []string) (*Char
 	})
 
 	movelists := resolveMovelists(info.Movelists, func(file string) ([]byte, error) {
-		f, err := src.open(file)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		return io.ReadAll(f)
+		return readReference(src, file)
 	})
 
 	searchFolders := append([]string{dir}, searchDirs...)
@@ -192,6 +190,15 @@ type fileAccess interface {
 	open(name string) (fs.File, error)
 	stat(name string) (fs.FileInfo, error)
 	readDir(name string) ([]fs.DirEntry, error)
+	// notExist is the error a name that is missing reports, in the wording
+	// of that file system.
+	notExist() error
+}
+
+// openedVerifier is implemented by a fileAccess that can check that an
+// opened file is still the one resolved (a link swapped in between).
+type openedVerifier interface {
+	verifyOpened(f fs.File, name string) error
 }
 
 // osFiles is fileAccess over the operating system, with host path semantics.
@@ -203,6 +210,25 @@ func (osFiles) stat(name string) (fs.FileInfo, error) { return os.Stat(name) }
 func (osFiles) readDir(name string) ([]fs.DirEntry, error) {
 	return os.ReadDir(name)
 }
+func (osFiles) notExist() error { return syscall.ENOENT }
+
+// verifyOpened refuses a file that is not the one resolve found at name: a
+// symbolic link swapped in after the resolution makes Lstat describe the
+// link, not the opened file.
+func (osFiles) verifyOpened(f fs.File, name string) error {
+	opened, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	onDisk, err := os.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(opened, onDisk) {
+		return fmt.Errorf("%q changed while it was opened", name)
+	}
+	return nil
+}
 
 // fsFiles is fileAccess over an fs.FS, with slash-separated path semantics.
 // A name that leaves the root of the fs.FS (a leading "..") is not valid
@@ -210,6 +236,7 @@ func (osFiles) readDir(name string) ([]fs.DirEntry, error) {
 type fsFiles struct{ fsys fs.FS }
 
 func (fsFiles) join(dir, child string) string { return path.Join(dir, child) }
+func (fsFiles) notExist() error               { return fs.ErrNotExist }
 
 func (f fsFiles) open(name string) (fs.File, error) {
 	if !fs.ValidPath(name) {
@@ -250,67 +277,152 @@ func (s source) shown(referenced string) string {
 	return s.files.join(s.dir, strings.ReplaceAll(referenced, "\\", "/"))
 }
 
-// open opens the file a .def references and, if no file exists under that
-// exact casing, falls back to a case-insensitive match against the actual
-// directory entries, one path component at a time, before giving up. Real
-// .def files are authored on Windows, where paths are case-insensitive, and
-// many reference a file under different letter casing than its actual
-// name. The exact-case name is always tried first, so a correctly-cased
-// reference never pays for a directory listing. When no case-insensitive
-// match exists either, the original error against the exact-case name is
-// returned unchanged. See backlog items 050 and 084.
+// maxReferencedFileSize caps every file a .def references. The largest real
+// sprite sheets reach 100-150 MB, so 1 GiB leaves room while refusing a
+// runaway file.
+const maxReferencedFileSize = 1 << 30
+
+// open opens the file a .def references: the single place where a reference
+// is resolved (see resolve) and checked. Only a regular file is returned, and
+// reading it stops with an error past maxReferencedFileSize, whatever size
+// the file system reported. A reference that exists nowhere reports a
+// not-exist error spelled with the real-case folders found on the way. The
+// trusted roots (the .def's folder, the search dirs) are not checked.
+// See backlog items 050, 078 and 084.
 func (s source) open(referenced string) (fs.File, error) {
-	name := s.shown(referenced)
-	f, err := s.files.open(name)
-	if err == nil {
-		return f, nil
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
+	resolved, err := s.resolve(referenced)
+	if err != nil {
 		return nil, err
 	}
-	if resolved, ok := s.resolveCaseInsensitive(strings.ReplaceAll(referenced, "\\", "/")); ok {
-		if f, ferr := s.files.open(resolved); ferr == nil {
-			return f, nil
+	f, err := s.files.open(resolved)
+	if err != nil {
+		return nil, err
+	}
+	if verifier, ok := s.files.(openedVerifier); ok {
+		if err := verifier.verifyOpened(f, resolved); err != nil {
+			f.Close()
+			return nil, err
 		}
 	}
-	return nil, err
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("reference %q is not a regular file", referenced)
+	}
+	if info.Size() > maxReferencedFileSize {
+		f.Close()
+		return nil, fmt.Errorf("reference %q is too large (%d bytes, the limit is %d)", referenced, info.Size(), maxReferencedFileSize)
+	}
+	return &cappedFile{File: f, name: referenced, limit: maxReferencedFileSize}, nil
 }
 
-// resolveCaseInsensitive walks relPath component by component starting at
-// the .def's directory, matching each component against the actual
-// directory entries at that level case-insensitively when no exact match
-// exists. It returns the fully resolved name and true once every component
-// (including the final file) has been matched, or ("", false) as soon as
-// any component has no match under either casing.
-func (s source) resolveCaseInsensitive(relPath string) (string, bool) {
-	current := s.dir
-	for _, component := range strings.Split(relPath, "/") {
-		if component == "" || component == "." {
-			continue
-		}
-		candidate := s.files.join(current, component)
-		if _, err := s.files.stat(candidate); err == nil {
-			current = candidate
-			continue
-		}
+// cappedFile fails a read that goes past limit bytes in total, so a file
+// system that understates a size (or a file that grows) cannot bypass the
+// cap that open checks on Stat.
+type cappedFile struct {
+	fs.File
+	name  string
+	limit int64
+	read  int64
+}
 
+func (c *cappedFile) Read(p []byte) (int, error) {
+	n, err := c.File.Read(p)
+	c.read += int64(n)
+	if c.read > c.limit {
+		return n, fmt.Errorf("reference %q is too large (more than %d bytes)", c.name, c.limit)
+	}
+	return n, err
+}
+
+// cleanReference turns a reference into a clean slash path, resolving ".."
+// textually (as Windows does) before anything touches the disk, so a ".."
+// hidden behind a missing folder cannot escape. An absolute reference (a
+// leading separator or a drive letter) and one that leaves the folder it is
+// resolved against are errors. A ".." that stays inside keeps working.
+func cleanReference(referenced string) (string, error) {
+	slashed := strings.ReplaceAll(referenced, "\\", "/")
+	if strings.HasPrefix(slashed, "/") || hasDriveLetter(slashed) {
+		return "", fmt.Errorf("reference %q is absolute: it must be relative to the character folder", referenced)
+	}
+	clean := path.Clean(slashed)
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", fmt.Errorf("reference %q leaves its folder", referenced)
+	}
+	return clean, nil
+}
+
+// hasDriveLetter is true for a Windows volume prefix such as "C:".
+func hasDriveLetter(p string) bool {
+	if len(p) < 2 || p[1] != ':' {
+		return false
+	}
+	c := p[0] | 0x20
+	return c >= 'a' && c <= 'z'
+}
+
+// resolve walks a reference component by component from the .def's
+// directory, listing each folder: a component is matched under its exact
+// spelling, else case-insensitively (real .def files are authored on
+// Windows), and the name returned carries the spelling stored on disk. A
+// symbolic link anywhere on the way, the file itself included, is an error,
+// and so is anything cleanReference refuses. A missing component returns a
+// not-exist *fs.PathError spelled with the real-case folders found so far
+// plus the remaining components, without ever opening a path of the .def's
+// own spelling. The folder the .def sits in is the caller's own choice and
+// is not checked. An fs.FS whose directory entries cannot report a link
+// (their type is never fs.ModeSymlink) cannot have one refused here.
+// Entries that are pipes, devices or sockets are refused before opening,
+// since opening a FIFO would block; whether the final file is regular is
+// decided by open, on the opened handle.
+func (s source) resolve(referenced string) (string, error) {
+	clean, err := cleanReference(referenced)
+	if err != nil {
+		return "", err
+	}
+	current := s.dir
+	components := strings.Split(clean, "/")
+	for i, component := range components {
+		if component == "." {
+			continue
+		}
 		entries, err := s.files.readDir(current)
 		if err != nil {
-			return "", false
+			return "", err
 		}
-		match := ""
-		for _, entry := range entries {
-			if strings.EqualFold(entry.Name(), component) {
-				match = entry.Name()
-				break
-			}
+		entry := matchEntry(entries, component)
+		if entry == nil {
+			missing := s.files.join(current, strings.Join(components[i:], "/"))
+			return "", &fs.PathError{Op: "open", Path: missing, Err: s.files.notExist()}
 		}
-		if match == "" {
-			return "", false
+		current = s.files.join(current, entry.Name())
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return "", fmt.Errorf("reference %q goes through the symbolic link %q", referenced, current)
 		}
-		current = s.files.join(current, match)
+		if entry.Type()&(fs.ModeNamedPipe|fs.ModeDevice|fs.ModeCharDevice|fs.ModeSocket) != 0 {
+			return "", fmt.Errorf("reference %q is not a regular file", referenced)
+		}
 	}
-	return current, true
+	return current, nil
+}
+
+// matchEntry returns the entry called name, preferring the exact spelling
+// over one equal ignoring case, or nil when there is none.
+func matchEntry(entries []fs.DirEntry, name string) fs.DirEntry {
+	var folded fs.DirEntry
+	for _, entry := range entries {
+		if entry.Name() == name {
+			return entry
+		}
+		if folded == nil && strings.EqualFold(entry.Name(), name) {
+			folded = entry
+		}
+	}
+	return folded
 }
 
 // loadAnimations opens and parses the .air file the reference points to.
@@ -432,7 +544,7 @@ func loadSounds(src source, referenced string) ([]SoundGroup, error) {
 	}
 
 	openExternal := func(ref string) ([]byte, error) {
-		return readExact(src, ref)
+		return readReference(src, ref)
 	}
 	return decodeSoundGroups(data, path, openExternal)
 }
@@ -464,10 +576,10 @@ func loadCommands(src source, referenced string) (cmd.CommandFile, string) {
 	return normalizeCommandFileForJSON(file), ""
 }
 
-// readExact reads a file by its exact name (no case-insensitive fallback,
-// as for every v2 .snd external reference before LoadFS existed).
-func readExact(src source, referenced string) ([]byte, error) {
-	f, err := src.files.open(src.shown(referenced))
+// readReference reads the whole file a reference points to, opened like
+// every other reference.
+func readReference(src source, referenced string) ([]byte, error) {
+	f, err := src.open(referenced)
 	if err != nil {
 		return nil, err
 	}

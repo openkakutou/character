@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/openkakutou/character/cns"
 	"github.com/openkakutou/sff"
@@ -615,5 +618,267 @@ type = layerinfo
 	}
 	if !strings.Contains(err.Error(), "[Files]") {
 		t.Errorf("expected error to mention the missing [Files] section, got: %v", err)
+	}
+}
+
+// setDefLine replaces one line of the .def at defPath.
+func setDefLine(t *testing.T, defPath, oldLine, newLine string) {
+	t.Helper()
+	data, err := os.ReadFile(defPath)
+	if err != nil {
+		t.Fatalf("test setup: %v", err)
+	}
+	if !strings.Contains(string(data), oldLine) {
+		t.Fatalf("test setup: %q not in the .def", oldLine)
+	}
+	if err := os.WriteFile(defPath, []byte(strings.Replace(string(data), oldLine, newLine, 1)), 0o644); err != nil {
+		t.Fatalf("test setup: %v", err)
+	}
+}
+
+// symlinkOrSkip creates link -> target, skipping the test where symbolic
+// links cannot be created.
+func symlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symbolic links unavailable: %v", err)
+	}
+}
+
+func TestLoad_SymlinkedReferencedFile_ReturnsErrorNamingTheLink(t *testing.T) {
+	for _, file := range []string{"char.sff", "char.air", "char.cns", "char.snd"} {
+		t.Run(file, func(t *testing.T) {
+			defPath := writeFixtureCharacterWithSoundFile(t, buildV1SndFile(t, nil))
+			dir := filepath.Dir(defPath)
+			elsewhere := filepath.Join(t.TempDir(), file)
+			if err := os.Rename(filepath.Join(dir, file), elsewhere); err != nil {
+				t.Fatal(err)
+			}
+			symlinkOrSkip(t, elsewhere, filepath.Join(dir, file))
+
+			_, err := Load(defPath)
+			if err == nil {
+				t.Fatal("expected an error for a symbolic link, got nil")
+			}
+			if !strings.Contains(err.Error(), "symbolic link") || !strings.Contains(err.Error(), file) {
+				t.Errorf("expected an error naming the symbolic link %s, got: %v", file, err)
+			}
+		})
+	}
+}
+
+func TestLoad_ReferenceThroughSymlinkedFolder_ReturnsError(t *testing.T) {
+	defPath := writeFixtureCharacter(t)
+	dir := filepath.Dir(defPath)
+	real := filepath.Join(t.TempDir(), "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, "char.air"), filepath.Join(real, "char.air")); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, real, filepath.Join(dir, "data"))
+	setDefLine(t, defPath, "anim = char.air", `anim = data\char.air`)
+
+	_, err := Load(defPath)
+	if err == nil || !strings.Contains(err.Error(), "symbolic link") || !strings.Contains(err.Error(), "data") {
+		t.Errorf("expected an error naming the symbolic link data, got: %v", err)
+	}
+}
+
+func TestLoad_ReferenceLeavingOrOutsideTheFolder_ReturnsDescriptiveError(t *testing.T) {
+	cases := map[string]string{
+		"dot dot":                         `../outside.air`,
+		"dot dot with backslashes":        `..\outside.air`,
+		"dot dot behind a missing folder": `missing/../../outside.air`,
+		"absolute":                        "", // filled below with the real path
+		"drive letter backslash":          `C:\outside.air`,
+		"drive letter slash":              `c:/outside.air`,
+	}
+	for name, ref := range cases {
+		t.Run(name, func(t *testing.T) {
+			defPath := writeFixtureCharacter(t)
+			dir := filepath.Dir(defPath)
+			outside := filepath.Join(filepath.Dir(dir), "outside.air")
+			if err := os.WriteFile(outside, []byte("[Begin Action 1]\n0,0, 0,0, 5\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if name == "absolute" {
+				ref = outside
+			}
+			setDefLine(t, defPath, "anim = char.air", "anim = "+ref)
+
+			_, err := Load(defPath)
+			if err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+			if !strings.Contains(err.Error(), "opening animation file") {
+				t.Errorf("expected the opening-animation-file message, got: %v", err)
+			}
+			if !strings.Contains(err.Error(), "leaves its folder") && !strings.Contains(err.Error(), "is absolute") {
+				t.Errorf("expected the reason (leaves its folder / is absolute), got: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoad_ReferenceToAbsoluteDevicePath_ReturnsErrorWithoutReading(t *testing.T) {
+	defPath := writeFixtureCharacter(t)
+	setDefLine(t, defPath, "cns = char.cns", "cns = /dev/zero")
+
+	_, err := Load(defPath)
+	if err == nil || !strings.Contains(err.Error(), "is absolute") {
+		t.Errorf("expected an absolute-reference error, got: %v", err)
+	}
+}
+
+func TestLoad_ReferencedFileOverTheSizeCap_ReturnsErrorNamingTheFile(t *testing.T) {
+	defPath := writeFixtureCharacter(t)
+	cnsPath := filepath.Join(filepath.Dir(defPath), "char.cns")
+	if err := os.Truncate(cnsPath, maxReferencedFileSize+1); err != nil { // sparse: nothing is written
+		t.Skipf("cannot make a sparse file: %v", err)
+	}
+
+	_, err := Load(defPath)
+	if err == nil || !strings.Contains(err.Error(), "char.cns") || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("expected a too-large error naming char.cns, got: %v", err)
+	}
+}
+
+func TestLoad_ReferencedDirectory_ReturnsNotRegularFileError(t *testing.T) {
+	defPath := writeFixtureCharacter(t)
+	if err := os.Mkdir(filepath.Join(filepath.Dir(defPath), "folder.cns"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setDefLine(t, defPath, "cns = char.cns", "cns = folder.cns")
+
+	_, err := Load(defPath)
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("expected a not-a-regular-file error, got: %v", err)
+	}
+}
+
+func TestLoad_V2SoundExternalReference_FoundCaseInsensitivelyAndContained(t *testing.T) {
+	wav := buildWAVFixture(t, 1, 22050, 16, []byte{1, 0, 2, 0})
+	load := func(t *testing.T, ref string, files map[string][]byte) Sound {
+		t.Helper()
+		snd := buildV2SndFile(t, []sndFixtureEntry{{group: 1, sample: 0, payload: []byte(ref)}})
+		defPath := writeFixtureCharacterWithSoundFile(t, snd)
+		dir := filepath.Dir(defPath)
+		for name, data := range files {
+			target := filepath.Join(dir, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(target, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c, err := Load(defPath)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if len(c.Sounds) != 1 || len(c.Sounds[0].Sounds) != 1 {
+			t.Fatalf("expected one sound, got %+v", c.Sounds)
+		}
+		return c.Sounds[0].Sounds[0]
+	}
+
+	t.Run("found with other case and backslash", func(t *testing.T) {
+		s := load(t, `SFX\Hit.WAV`, map[string][]byte{"sfx/hit.wav": wav})
+		if s.Error != "" || !equalInt16Slices(s.PCM, []int16{1, 2}) {
+			t.Errorf("expected the samples 1, 2 of sfx/hit.wav, got Error %q and PCM %v", s.Error, s.PCM)
+		}
+	})
+	t.Run("leaving the folder is refused", func(t *testing.T) {
+		s := load(t, `../hit.wav`, nil)
+		if !strings.Contains(s.Error, "leaves its folder") || len(s.PCM) != 0 {
+			t.Errorf("expected a leaves-its-folder error and no PCM, got Error %q and %d bytes", s.Error, len(s.PCM))
+		}
+	})
+}
+
+// lyingSizeFS serves one file whose Stat reports a size of 0 whatever its content.
+type lyingSizeFS struct{ data string }
+
+type lyingSizeFile struct {
+	fs.File
+	name string
+}
+
+func (l lyingSizeFS) Open(name string) (fs.File, error) {
+	f, err := fstest.MapFS{name: {Data: []byte(l.data)}}.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return lyingSizeFile{File: f, name: name}, nil
+}
+
+func (l lyingSizeFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return fstest.MapFS{"f": {Data: []byte(l.data)}}.ReadDir(name)
+}
+
+func (l lyingSizeFile) Stat() (fs.FileInfo, error) {
+	info, err := l.File.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return lyingSizeInfo{info}, nil
+}
+
+type lyingSizeInfo struct{ fs.FileInfo }
+
+func (lyingSizeInfo) Size() int64 { return 0 }
+
+func TestCappedFile_ReadingPastTheLimit_ReturnsErrorNamingTheLimit(t *testing.T) {
+	atLimit := &cappedFile{File: lyingSizeFile{File: mustOpenMap(t, "0123456789")}, limit: 10}
+	data, err := io.ReadAll(atLimit)
+	if err != nil || string(data) != "0123456789" {
+		t.Fatalf("a file of exactly the limit must read fully, got %q, %v", data, err)
+	}
+
+	pastLimit := &cappedFile{File: lyingSizeFile{File: mustOpenMap(t, "0123456789A")}, limit: 10}
+	_, err = io.ReadAll(pastLimit)
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("expected a too-large error past the limit, got: %v", err)
+	}
+}
+
+func mustOpenMap(t *testing.T, content string) fs.File {
+	t.Helper()
+	f, err := fstest.MapFS{"f": {Data: []byte(content)}}.Open("f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestSourceOpen_FileWhoseStatUnderstatesItsSize_IsStillCappedWhileReading(t *testing.T) {
+	src := source{files: fsFiles{lyingSizeFS{data: "abc"}}, dir: "."}
+	f, err := src.open("f")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer f.Close()
+	capped, ok := f.(*cappedFile)
+	if !ok || capped.limit != maxReferencedFileSize {
+		t.Fatalf("expected a cappedFile limited to maxReferencedFileSize, got %T", f)
+	}
+}
+
+func TestLoad_MissingFileInExistingFolderOfOtherCase_ErrorSpellsRealCaseFolder(t *testing.T) {
+	defPath := writeMovelistCharacter(t, "movelist = Data\\movelist.dat\n")
+	dir := filepath.Dir(defPath)
+	if err := os.Mkdir(filepath.Join(dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	c, err := Load(defPath)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := dir + "/data/movelist.dat"
+	if len(c.Movelists) != 1 || !strings.Contains(c.Movelists[0].Error, "open "+want+": no such file or directory") {
+		t.Errorf("expected an error spelling %s, got %#v", want, c.Movelists)
 	}
 }

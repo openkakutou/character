@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A character can no longer make the game read a file outside its own folder: a file it references (sprites, animations, commands, states, sounds, palettes, move list, external sounds) is refused with a clear error when it is a symbolic link or goes through one, when its path is absolute or leaves the folder, when it is not a regular file, or when it is larger than 1 GiB. Mixed-case and backslash references inside the folder still load; a `..` that leaves the folder of the `.def`, which no character of the local corpora uses, is now refused.
+
 ## [0.29.1] - 2026-12-08
 
 ### Fixed

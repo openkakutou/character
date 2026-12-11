@@ -166,3 +166,19 @@ func TestLoadBytes_Movelists_JSONShape(t *testing.T) {
 		t.Errorf("second entry shape: %v", got[1])
 	}
 }
+
+func TestLoad_MovelistOutsideTheCharacterFolder_IsRefused(t *testing.T) {
+	defPath := writeMovelistCharacter(t, "movelist = ../help.txt\n")
+	outside := filepath.Join(filepath.Dir(filepath.Dir(defPath)), "help.txt")
+	if err := os.WriteFile(outside, []byte("secret"), 0o644); err != nil {
+		t.Fatalf("test setup: %v", err)
+	}
+
+	c, err := Load(defPath)
+	if err != nil {
+		t.Fatalf("Load must not fail on a refused move list, got: %v", err)
+	}
+	if len(c.Movelists) != 1 || c.Movelists[0].Text != "" || !strings.Contains(c.Movelists[0].Error, "leaves its folder") {
+		t.Fatalf("expected one entry with no Text and a leaves-its-folder Error, got %#v", c.Movelists)
+	}
+}

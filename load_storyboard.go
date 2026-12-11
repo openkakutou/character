@@ -140,8 +140,8 @@ func loadStoryboardSounds(files fileAccess, dirs []string, referenced string) ([
 func (s source) folderOf(referenced string) source {
 	slashed := strings.ReplaceAll(referenced, "\\", "/")
 	folder := path.Dir(slashed)
-	if resolved, ok := s.resolveCaseInsensitive(folder); ok {
+	if resolved, err := s.resolve(folder); err == nil {
 		return source{files: s.files, dir: resolved}
 	}
-	return source{files: s.files, dir: s.files.join(s.dir, folder)}
+	return s
 }
