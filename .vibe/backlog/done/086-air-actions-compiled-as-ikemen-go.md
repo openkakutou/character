@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 ---
 # `.air` actions compiled as Ikemen GO compiles them
 
@@ -12,7 +12,10 @@ Found by the audit of 2026-11-21 (medium). The frame-line leniency is half done,
 🔒 MUST: Ikemen GO behaviour (roadmap decision `038`).
 
 ## Acceptance Criteria
-- [ ] Numeric fields and Clsn counts read as Ikemen GO's `Atoi`; only a line Ikemen GO skips is skipped
-- [ ] `LoopStart` is never past the last frame, and loops where Ikemen GO loops
-- [ ] An empty action takes the next action's frames
-- [ ] The `Parse` doc and a decision superseding 024 describe the rules; the serializer's "LoopStart past the last frame" case is revisited
+- [x] Numeric fields and Clsn counts read as Ikemen GO's `Atoi`; only a line Ikemen GO skips is skipped
+- [x] `LoopStart` is never past the last frame, and loops where Ikemen GO loops
+- [x] An empty action takes the next action's frames
+- [x] The `Parse` doc and a decision superseding 024 describe the rules; the serializer's "LoopStart past the last frame" case is revisited
+
+## Done
+2026-12-11: Atoi-read frame fields and Clsn counts, LoopStart fallback to the loop in effect at the last frame, empty actions take the next action's frames (file order), last-read Clsn declaration wins, bounded Clsn padding, edit marker rule; decision 037 supersedes 024. Corpus (ikemen-quick-versus, 183097 actions): 47 empty actions filled, 1 loop start changed, nothing else. Editor warning: character-editor#030.
