@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A missing file a character references is again looked up through the file system, so the web game, which watches those lookups to fetch what it lacks, finds it again (it no longer saw them in 0.29.2).
+
 ## [0.29.2] - 2026-12-11
 
 ### Fixed

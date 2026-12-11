@@ -882,3 +882,48 @@ func TestLoad_MissingFileInExistingFolderOfOtherCase_ErrorSpellsRealCaseFolder(t
 		t.Errorf("expected an error spelling %s, got %#v", want, c.Movelists)
 	}
 }
+
+// openRecordingFS records every name asked to Open, like the game's web probe
+// that learns which files a character needs from the Opens that miss.
+type openRecordingFS struct {
+	fstest.MapFS
+	opened *[]string
+}
+
+func (r openRecordingFS) Open(name string) (fs.File, error) {
+	*r.opened = append(*r.opened, name)
+	return r.MapFS.Open(name)
+}
+
+func TestSourceOpen_MissingReference_AsksTheFSToOpenTheRealCaseMissPath(t *testing.T) {
+	cases := map[string]struct{ reference, want string }{
+		"missing file in an existing folder of another case": {`Data\Missing.cmd`, "data/Missing.cmd"},
+		"missing file behind a missing folder":               {`gone\sub\x.cmd`, "gone/sub/x.cmd"},
+		"missing file next to the def":                       {`x.cmd`, "x.cmd"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var opened []string
+			fsys := openRecordingFS{MapFS: fstest.MapFS{"data/other.cmd": {Data: []byte("x")}}, opened: &opened}
+			src := source{files: fsFiles{fsys}, dir: "."}
+
+			_, err := src.open(tc.reference)
+			if !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("expected a not-exist error, got: %v", err)
+			}
+			found := false
+			for _, o := range opened {
+				if o == tc.want {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("expected Open(%q) among the calls, got %q", tc.want, opened)
+			}
+			var pathErr *fs.PathError
+			if !errors.As(err, &pathErr) || pathErr.Path != tc.want || pathErr.Op != "open" {
+				t.Errorf("expected an open PathError on %q, got: %v", tc.want, err)
+			}
+		})
+	}
+}

@@ -396,8 +396,7 @@ func (s source) resolve(referenced string) (string, error) {
 		}
 		entry := matchEntry(entries, component)
 		if entry == nil {
-			missing := s.files.join(current, strings.Join(components[i:], "/"))
-			return "", &fs.PathError{Op: "open", Path: missing, Err: s.files.notExist()}
+			return "", s.notFound(s.files.join(current, strings.Join(components[i:], "/")))
 		}
 		current = s.files.join(current, entry.Name())
 		if entry.Type()&fs.ModeSymlink != 0 {
@@ -408,6 +407,20 @@ func (s source) resolve(referenced string) (string, error) {
 		}
 	}
 	return current, nil
+}
+
+// notFound reports that missing, built from the resolved real-case prefix and
+// the cleaned remainder of a reference (so it cannot leave the folder), does
+// not exist. missing is also asked to the file system through open: a reader
+// that learns which files a character needs from the opens that miss (the
+// game's web probe) sees it. A race that makes the open succeed is closed and
+// still reported as not found.
+func (s source) notFound(missing string) error {
+	f, err := s.files.open(missing)
+	if err == nil {
+		f.Close()
+	}
+	return &fs.PathError{Op: "open", Path: missing, Err: s.files.notExist()}
 }
 
 // matchEntry returns the entry called name, preferring the exact spelling
