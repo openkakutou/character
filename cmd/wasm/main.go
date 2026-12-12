@@ -24,8 +24,8 @@ import (
 	character "github.com/openkakutou/character"
 	"github.com/openkakutou/character/air"
 	"github.com/openkakutou/character/cmd"
+	guard "github.com/openkakutou/character/cmd/wasm/internal/guard"
 	"github.com/openkakutou/character/cns"
-	"github.com/openkakutou/character/def"
 	"github.com/openkakutou/character/zss"
 	"github.com/openkakutou/sff"
 )
@@ -77,79 +77,72 @@ func main() {
 // fields is non-null — never throws and never lets an internal panic escape
 // to the JS caller.
 func load(this js.Value, args []js.Value) any {
-	defer func() {
-		// A panic here would otherwise propagate out of the js.Func
-		// callback and tear down the whole page's WASM instance; recover
-		// is this boundary's own responsibility, not LoadBytes's (which
-		// already returns descriptive errors for every malformed-input
-		// path it knows about).
-		recover()
-	}()
-
-	if len(args) < 4 {
-		return result(nil, fmt.Errorf("OpenKakutouCharacter.load: expected at least 4 arguments (defBytes, airBytes, sffBytes, cnsBytes[, sndBytes[, cmdBytes[, stateFiles[, movelistFiles]]]]), got %d", len(args)))
-	}
-
-	defBytes, err := bytesFromJS(args[0])
-	if err != nil {
-		return result(nil, fmt.Errorf("OpenKakutouCharacter.load: defBytes: %w", err))
-	}
-	airBytes, err := bytesFromJS(args[1])
-	if err != nil {
-		return result(nil, fmt.Errorf("OpenKakutouCharacter.load: airBytes: %w", err))
-	}
-	sffBytes, err := bytesFromJS(args[2])
-	if err != nil {
-		return result(nil, fmt.Errorf("OpenKakutouCharacter.load: sffBytes: %w", err))
-	}
-	cnsBytes, err := bytesFromJS(args[3])
-	if err != nil {
-		return result(nil, fmt.Errorf("OpenKakutouCharacter.load: cnsBytes: %w", err))
-	}
-
-	var sndBytes []byte
-	if len(args) >= 5 && !args[4].IsNull() && !args[4].IsUndefined() {
-		sndBytes, err = bytesFromJS(args[4])
-		if err != nil {
-			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: sndBytes: %w", err))
+	return guard.Recover("load", func(err error) any { return result(nil, err) }, func() any {
+		if len(args) < 4 {
+			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: expected at least 4 arguments (defBytes, airBytes, sffBytes, cnsBytes[, sndBytes[, cmdBytes[, stateFiles[, movelistFiles]]]]), got %d", len(args)))
 		}
-	}
 
-	var cmdBytes []byte
-	if len(args) >= 6 && !args[5].IsNull() && !args[5].IsUndefined() {
-		cmdBytes, err = bytesFromJS(args[5])
+		defBytes, err := bytesFromJS(args[0])
 		if err != nil {
-			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: cmdBytes: %w", err))
+			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: defBytes: %w", err))
 		}
-	}
-
-	var stateFiles map[string][]byte
-	if len(args) >= 7 && !args[6].IsNull() && !args[6].IsUndefined() {
-		stateFiles, err = filesFromJS(args[6])
+		airBytes, err := bytesFromJS(args[1])
 		if err != nil {
-			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: stateFiles: %w", err))
+			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: airBytes: %w", err))
 		}
-	}
-
-	var movelistFiles map[string][]byte
-	if len(args) >= 8 && !args[7].IsNull() && !args[7].IsUndefined() {
-		movelistFiles, err = filesFromJS(args[7])
+		sffBytes, err := bytesFromJS(args[2])
 		if err != nil {
-			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: movelistFiles: %w", err))
+			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: sffBytes: %w", err))
 		}
-	}
+		cnsBytes, err := bytesFromJS(args[3])
+		if err != nil {
+			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: cnsBytes: %w", err))
+		}
 
-	c, err := character.LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes, stateFiles, movelistFiles)
-	if err != nil {
-		return result(nil, err)
-	}
+		var sndBytes []byte
+		if len(args) >= 5 && !args[4].IsNull() && !args[4].IsUndefined() {
+			sndBytes, err = bytesFromJS(args[4])
+			if err != nil {
+				return result(nil, fmt.Errorf("OpenKakutouCharacter.load: sndBytes: %w", err))
+			}
+		}
 
-	data, err := json.Marshal(c)
-	if err != nil {
-		return result(nil, fmt.Errorf("OpenKakutouCharacter.load: encoding result as JSON: %w", err))
-	}
+		var cmdBytes []byte
+		if len(args) >= 6 && !args[5].IsNull() && !args[5].IsUndefined() {
+			cmdBytes, err = bytesFromJS(args[5])
+			if err != nil {
+				return result(nil, fmt.Errorf("OpenKakutouCharacter.load: cmdBytes: %w", err))
+			}
+		}
 
-	return result(data, nil)
+		var stateFiles map[string][]byte
+		if len(args) >= 7 && !args[6].IsNull() && !args[6].IsUndefined() {
+			stateFiles, err = filesFromJS(args[6])
+			if err != nil {
+				return result(nil, fmt.Errorf("OpenKakutouCharacter.load: stateFiles: %w", err))
+			}
+		}
+
+		var movelistFiles map[string][]byte
+		if len(args) >= 8 && !args[7].IsNull() && !args[7].IsUndefined() {
+			movelistFiles, err = filesFromJS(args[7])
+			if err != nil {
+				return result(nil, fmt.Errorf("OpenKakutouCharacter.load: movelistFiles: %w", err))
+			}
+		}
+
+		c, err := character.LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes, stateFiles, movelistFiles)
+		if err != nil {
+			return result(nil, err)
+		}
+
+		data, err := json.Marshal(c)
+		if err != nil {
+			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: encoding result as JSON: %w", err))
+		}
+
+		return result(data, nil)
+	})
 }
 
 // filesFromJS (for the state files and the move list files) converts a JS object mapping .def entry text to a
@@ -210,32 +203,28 @@ func result(characterJSON []byte, err error) map[string]any {
 // read-path counterpart to saveCmd, letting a caller round-trip: parse ->
 // edit -> saveCmd.
 func loadCmd(this js.Value, args []js.Value) any {
-	defer func() {
-		// See load's identical recover() — a panic here would otherwise
-		// tear down the whole page's WASM instance.
-		recover()
-	}()
+	return guard.Recover("loadCmd", func(err error) any { return loadCmdResult(nil, err) }, func() any {
+		if len(args) != 1 {
+			return loadCmdResult(nil, fmt.Errorf("OpenKakutouCharacter.loadCmd: expected 1 argument (cmdBytes), got %d", len(args)))
+		}
 
-	if len(args) != 1 {
-		return loadCmdResult(nil, fmt.Errorf("OpenKakutouCharacter.loadCmd: expected 1 argument (cmdBytes), got %d", len(args)))
-	}
+		cmdBytes, err := bytesFromJS(args[0])
+		if err != nil {
+			return loadCmdResult(nil, fmt.Errorf("OpenKakutouCharacter.loadCmd: cmdBytes: %w", err))
+		}
 
-	cmdBytes, err := bytesFromJS(args[0])
-	if err != nil {
-		return loadCmdResult(nil, fmt.Errorf("OpenKakutouCharacter.loadCmd: cmdBytes: %w", err))
-	}
+		file, err := character.ParseCmd(cmdBytes)
+		if err != nil {
+			return loadCmdResult(nil, err)
+		}
 
-	file, err := character.ParseCmd(cmdBytes)
-	if err != nil {
-		return loadCmdResult(nil, err)
-	}
+		data, err := json.Marshal(file)
+		if err != nil {
+			return loadCmdResult(nil, fmt.Errorf("OpenKakutouCharacter.loadCmd: encoding result as JSON: %w", err))
+		}
 
-	data, err := json.Marshal(file)
-	if err != nil {
-		return loadCmdResult(nil, fmt.Errorf("OpenKakutouCharacter.loadCmd: encoding result as JSON: %w", err))
-	}
-
-	return loadCmdResult(data, nil)
+		return loadCmdResult(data, nil)
+	})
 }
 
 // loadCmdResult builds loadCmd's { commandFile, error } JS return shape.
@@ -263,40 +252,36 @@ func loadCmdResult(commandFileJSON []byte, err error) map[string]any {
 // broken state after an error. See
 // .vibe/decisions/020-wasm-sprite-pixel-resolution-batched-stateless-contract.md.
 func resolveSprites(this js.Value, args []js.Value) any {
-	defer func() {
-		// See load's identical recover() — a panic here would otherwise
-		// tear down the whole page's WASM instance.
-		recover()
-	}()
-
-	if len(args) != 3 {
-		return []any{spriteResult(nil, 0, 0, fmt.Errorf("OpenKakutouCharacter.resolveSprites: expected 3 arguments (sffBytes, requests, overrideBytes), got %d", len(args)))}
-	}
-
-	sffBytes, err := bytesFromJS(args[0])
-	if err != nil {
-		return []any{spriteResult(nil, 0, 0, fmt.Errorf("OpenKakutouCharacter.resolveSprites: sffBytes: %w", err))}
-	}
-
-	override, overrideErr := overridePaletteFromJS(args[2])
-
-	n := args[1].Get("length").Int()
-	r := bytes.NewReader(sffBytes)
-	results := make([]any, n)
-	for i := 0; i < n; i++ {
-		if overrideErr != nil {
-			results[i] = spriteResult(nil, 0, 0, fmt.Errorf("OpenKakutouCharacter.resolveSprites: overrideBytes: %w", overrideErr))
-			continue
+	return guard.Recover("resolveSprites", func(err error) any { return []any{spriteResult(nil, 0, 0, err)} }, func() any {
+		if len(args) != 3 {
+			return []any{spriteResult(nil, 0, 0, fmt.Errorf("OpenKakutouCharacter.resolveSprites: expected 3 arguments (sffBytes, requests, overrideBytes), got %d", len(args)))}
 		}
-		group, image, err := spriteRequestFromJS(args[1].Index(i))
+
+		sffBytes, err := bytesFromJS(args[0])
 		if err != nil {
-			results[i] = spriteResult(nil, 0, 0, fmt.Errorf("OpenKakutouCharacter.resolveSprites: requests[%d]: %w", i, err))
-			continue
+			return []any{spriteResult(nil, 0, 0, fmt.Errorf("OpenKakutouCharacter.resolveSprites: sffBytes: %w", err))}
 		}
-		pixels, width, height, err := sff.ResolveSpritePixels(r, group, image, override)
-		results[i] = spriteResult(pixels, width, height, err)
-	}
-	return results
+
+		override, overrideErr := overridePaletteFromJS(args[2])
+
+		n := args[1].Get("length").Int()
+		r := bytes.NewReader(sffBytes)
+		results := make([]any, n)
+		for i := 0; i < n; i++ {
+			if overrideErr != nil {
+				results[i] = spriteResult(nil, 0, 0, fmt.Errorf("OpenKakutouCharacter.resolveSprites: overrideBytes: %w", overrideErr))
+				continue
+			}
+			group, image, err := spriteRequestFromJS(args[1].Index(i))
+			if err != nil {
+				results[i] = spriteResult(nil, 0, 0, fmt.Errorf("OpenKakutouCharacter.resolveSprites: requests[%d]: %w", i, err))
+				continue
+			}
+			pixels, width, height, err := sff.ResolveSpritePixels(r, group, image, override)
+			results[i] = spriteResult(pixels, width, height, err)
+		}
+		return results
+	})
 }
 
 // overridePaletteFromJS decodes v as an external .act palette override, or
@@ -356,8 +341,8 @@ func spriteResult(pixels []color.RGBA, width, height int, err error) map[string]
 // representation, edited or not. The JSON is applied onto the info parsed
 // from originalDefBytes: a field absent from the JSON keeps its original
 // value (so a caller that does not know a field, e.g. stateCommonFile, does
-// not erase it), while an explicitly sent "" or [] clears it. With an empty
-// original the base is the zero value. Returns { bytes, error }: on success bytes is a
+// not erase it), while an explicitly sent "" or [] clears it (see
+// character.OverlayDefInfo). With an empty original the base is the zero value. Returns { bytes, error }: on success bytes is a
 // Uint8Array of the serialized .def file — byte-exact to
 // originalDefBytes when editedInfoJSON describes no real change, freshly
 // generated text otherwise (see character.SerializeDef and
@@ -365,36 +350,27 @@ func spriteResult(pixels []color.RGBA, width, height int, err error) map[string]
 // and error is null; on failure bytes is null and error is a descriptive
 // string. Never throws.
 func saveDef(this js.Value, args []js.Value) any {
-	defer func() {
-		// See load's identical recover() — a panic here would otherwise
-		// tear down the whole page's WASM instance.
-		recover()
-	}()
-
-	if len(args) != 2 {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveDef: expected 2 arguments (originalDefBytes, editedInfoJSON), got %d", len(args)))
-	}
-
-	original, err := bytesFromJS(args[0])
-	if err != nil {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveDef: originalDefBytes: %w", err))
-	}
-
-	var info def.CharacterInfo
-	if len(original) > 0 {
-		if info, err = def.Parse(bytes.NewReader(original)); err != nil {
-			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveDef: parsing originalDefBytes: %w", err))
+	return guard.Recover("saveDef", func(err error) any { return saveResult(nil, err) }, func() any {
+		if len(args) != 2 {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveDef: expected 2 arguments (originalDefBytes, editedInfoJSON), got %d", len(args)))
 		}
-	}
-	if err := json.Unmarshal([]byte(args[1].String()), &info); err != nil {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveDef: editedInfoJSON: %w", err))
-	}
 
-	out, err := character.SerializeDef(original, info)
-	if err != nil {
-		return saveResult(nil, err)
-	}
-	return saveResult(out, nil)
+		original, err := bytesFromJS(args[0])
+		if err != nil {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveDef: originalDefBytes: %w", err))
+		}
+
+		info, err := character.OverlayDefInfo(original, []byte(args[1].String()))
+		if err != nil {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveDef: %w", err))
+		}
+
+		out, err := character.SerializeDef(original, info)
+		if err != nil {
+			return saveResult(nil, err)
+		}
+		return saveResult(out, nil)
+	})
 }
 
 // saveAir is OpenKakutouCharacter.saveAir(originalAirBytes,
@@ -405,29 +381,27 @@ func saveDef(this js.Value, args []js.Value) any {
 // { bytes, error } contract, byte-exact-when-unmodified strategy, and
 // never-throws guarantee as saveDef — see character.SerializeAir.
 func saveAir(this js.Value, args []js.Value) any {
-	defer func() {
-		recover()
-	}()
+	return guard.Recover("saveAir", func(err error) any { return saveResult(nil, err) }, func() any {
+		if len(args) != 2 {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveAir: expected 2 arguments (originalAirBytes, editedAnimationsJSON), got %d", len(args)))
+		}
 
-	if len(args) != 2 {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveAir: expected 2 arguments (originalAirBytes, editedAnimationsJSON), got %d", len(args)))
-	}
+		original, err := bytesFromJS(args[0])
+		if err != nil {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveAir: originalAirBytes: %w", err))
+		}
 
-	original, err := bytesFromJS(args[0])
-	if err != nil {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveAir: originalAirBytes: %w", err))
-	}
+		var animations []air.Animation
+		if err := json.Unmarshal([]byte(args[1].String()), &animations); err != nil {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveAir: editedAnimationsJSON: %w", err))
+		}
 
-	var animations []air.Animation
-	if err := json.Unmarshal([]byte(args[1].String()), &animations); err != nil {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveAir: editedAnimationsJSON: %w", err))
-	}
-
-	out, err := character.SerializeAir(original, animations)
-	if err != nil {
-		return saveResult(nil, err)
-	}
-	return saveResult(out, nil)
+		out, err := character.SerializeAir(original, animations)
+		if err != nil {
+			return saveResult(nil, err)
+		}
+		return saveResult(out, nil)
+	})
 }
 
 // saveCns is OpenKakutouCharacter.saveCns(originalCnsBytes,
@@ -438,29 +412,27 @@ func saveAir(this js.Value, args []js.Value) any {
 // { bytes, error } contract, byte-exact-when-unmodified strategy, and
 // never-throws guarantee as saveDef — see character.SerializeCns.
 func saveCns(this js.Value, args []js.Value) any {
-	defer func() {
-		recover()
-	}()
+	return guard.Recover("saveCns", func(err error) any { return saveResult(nil, err) }, func() any {
+		if len(args) != 2 {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveCns: expected 2 arguments (originalCnsBytes, editedStateDefsJSON), got %d", len(args)))
+		}
 
-	if len(args) != 2 {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveCns: expected 2 arguments (originalCnsBytes, editedStateDefsJSON), got %d", len(args)))
-	}
+		original, err := bytesFromJS(args[0])
+		if err != nil {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveCns: originalCnsBytes: %w", err))
+		}
 
-	original, err := bytesFromJS(args[0])
-	if err != nil {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveCns: originalCnsBytes: %w", err))
-	}
+		var states []cns.StateDef
+		if err := json.Unmarshal([]byte(args[1].String()), &states); err != nil {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveCns: editedStateDefsJSON: %w", err))
+		}
 
-	var states []cns.StateDef
-	if err := json.Unmarshal([]byte(args[1].String()), &states); err != nil {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveCns: editedStateDefsJSON: %w", err))
-	}
-
-	out, err := character.SerializeCns(original, states)
-	if err != nil {
-		return saveResult(nil, err)
-	}
-	return saveResult(out, nil)
+		out, err := character.SerializeCns(original, states)
+		if err != nil {
+			return saveResult(nil, err)
+		}
+		return saveResult(out, nil)
+	})
 }
 
 // saveCmd is OpenKakutouCharacter.saveCmd(originalCmdBytes,
@@ -473,29 +445,27 @@ func saveCns(this js.Value, args []js.Value) any {
 // strategy, and never-throws guarantee as saveDef — see
 // character.SerializeCmd.
 func saveCmd(this js.Value, args []js.Value) any {
-	defer func() {
-		recover()
-	}()
+	return guard.Recover("saveCmd", func(err error) any { return saveResult(nil, err) }, func() any {
+		if len(args) != 2 {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveCmd: expected 2 arguments (originalCmdBytes, editedCommandFileJSON), got %d", len(args)))
+		}
 
-	if len(args) != 2 {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveCmd: expected 2 arguments (originalCmdBytes, editedCommandFileJSON), got %d", len(args)))
-	}
+		original, err := bytesFromJS(args[0])
+		if err != nil {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveCmd: originalCmdBytes: %w", err))
+		}
 
-	original, err := bytesFromJS(args[0])
-	if err != nil {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveCmd: originalCmdBytes: %w", err))
-	}
+		var file cmd.CommandFile
+		if err := json.Unmarshal([]byte(args[1].String()), &file); err != nil {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveCmd: editedCommandFileJSON: %w", err))
+		}
 
-	var file cmd.CommandFile
-	if err := json.Unmarshal([]byte(args[1].String()), &file); err != nil {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveCmd: editedCommandFileJSON: %w", err))
-	}
-
-	out, err := character.SerializeCmd(original, file)
-	if err != nil {
-		return saveResult(nil, err)
-	}
-	return saveResult(out, nil)
+		out, err := character.SerializeCmd(original, file)
+		if err != nil {
+			return saveResult(nil, err)
+		}
+		return saveResult(out, nil)
+	})
 }
 
 // saveZss is OpenKakutouCharacter.saveZss(originalZssBytes,
@@ -507,29 +477,27 @@ func saveCmd(this js.Value, args []js.Value) any {
 // byte-exact-when-unmodified strategy, and never-throws guarantee as
 // saveDef — see character.SerializeZss.
 func saveZss(this js.Value, args []js.Value) any {
-	defer func() {
-		recover()
-	}()
+	return guard.Recover("saveZss", func(err error) any { return saveResult(nil, err) }, func() any {
+		if len(args) != 2 {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveZss: expected 2 arguments (originalZssBytes, editedScriptJSON), got %d", len(args)))
+		}
 
-	if len(args) != 2 {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveZss: expected 2 arguments (originalZssBytes, editedScriptJSON), got %d", len(args)))
-	}
+		original, err := bytesFromJS(args[0])
+		if err != nil {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveZss: originalZssBytes: %w", err))
+		}
 
-	original, err := bytesFromJS(args[0])
-	if err != nil {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveZss: originalZssBytes: %w", err))
-	}
+		var script zss.Script
+		if err := json.Unmarshal([]byte(args[1].String()), &script); err != nil {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveZss: editedScriptJSON: %w", err))
+		}
 
-	var script zss.Script
-	if err := json.Unmarshal([]byte(args[1].String()), &script); err != nil {
-		return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveZss: editedScriptJSON: %w", err))
-	}
-
-	out, err := character.SerializeZss(original, script)
-	if err != nil {
-		return saveResult(nil, err)
-	}
-	return saveResult(out, nil)
+		out, err := character.SerializeZss(original, script)
+		if err != nil {
+			return saveResult(nil, err)
+		}
+		return saveResult(out, nil)
+	})
 }
 
 // saveResult builds every save* function's shared { bytes, error } JS

@@ -500,6 +500,19 @@ edited3d[0].frames[1].pose.clip = "a;b";
 const save3dInvalid = globalThis.OpenKakutouCharacter.saveAir(model3dAir, JSON.stringify(edited3d));
 assert(save3dInvalid.bytes === null && typeof save3dInvalid.error === "string", "saveAir (3D, invalid clip) returns an error");
 
+// A panic inside a call comes back as that call's documented result shape,
+// not `undefined`: a `requests` argument without `length` makes resolveSprites
+// panic.
+const panicked = globalThis.OpenKakutouCharacter.resolveSprites(sffBytes, undefined, null);
+assert(
+	Array.isArray(panicked) && panicked.length === 1 && panicked[0].pixels === null && panicked[0].width === 0 && panicked[0].height === 0,
+	"a panicking resolveSprites still returns a per-request result array",
+);
+assert(
+	typeof panicked?.[0]?.error === "string" && panicked[0].error.includes("OpenKakutouCharacter.resolveSprites") && panicked[0].error.includes("panic"),
+	`a panicking resolveSprites names the call and the panic in its error (got: ${panicked?.[0]?.error})`,
+);
+
 // The module must still respond correctly after the save* calls above too.
 const afterSaveResult = globalThis.OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes);
 assert(afterSaveResult.error === null, "module still works after the save* calls");

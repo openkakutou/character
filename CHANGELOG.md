@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A web build call that hits an internal error now returns its usual result with an error naming the call and the cause, instead of returning nothing and losing the message.
+
+### Added
+
+- `OverlayDefInfo` applies an edited character info JSON onto the original `.def` (keys the JSON leaves out keep their original value), the rule the web build's `saveDef` uses, now available to native callers too.
+
 ## [0.29.4] - 2026-12-11
 
 ### Fixed

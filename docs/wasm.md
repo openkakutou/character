@@ -77,8 +77,8 @@ globalThis.OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes[, sn
     `sndBytes` only errors when one is actually supplied — an empty/omitted
     `sndBytes` never does.
 - The function never throws: an internal panic is recovered at this
-  boundary and reported as `error` instead of crashing the whole page's
-  WASM instance. A prior error does not leave the module in a broken
+  boundary and reported as `error` (naming the call and the panic value)
+  instead of crashing the whole page's WASM instance. A prior error does not leave the module in a broken
   state — the next call is handled independently.
 
 See
@@ -132,10 +132,10 @@ globalThis.OpenKakutouCharacter.resolveSprites(sffBytes, requests, overrideBytes
     every other failure (malformed `sffBytes`, corrupt pixel/palette data,
     an implausibly large declared sprite size) — useful when probing
     candidate sprites, e.g. while browsing a sheet.
-- Like `load`, this never throws — an internal panic is recovered and, since
-  the panic could occur before results are built, may report as a bare
-  `null` return rather than a well-formed per-request array; a prior error
-  does not leave the module in a broken state.
+- Like `load`, this never throws — an internal panic is recovered and
+  reported as a one-element array `[{ pixels: null, width: 0, height: 0,
+  error }]` (not one result per request, since the panic may precede the
+  results); a prior error does not leave the module in a broken state.
 
 See
 [`.vibe/decisions/020-wasm-sprite-pixel-resolution-batched-stateless-contract.md`](../.vibe/decisions/020-wasm-sprite-pixel-resolution-batched-stateless-contract.md)
