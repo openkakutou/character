@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -335,5 +336,72 @@ func TestParse_StrayStateBeforeRealStatedef_StatesKeepsTheSynthesizedStateForDec
 	want := "-1:StrayA,-1:RealB"
 	if strings.Join(got, ",") != want {
 		t.Errorf("States = %q, want %q (synthesized state, then the real one)", strings.Join(got, ","), want)
+	}
+}
+
+// Ikemen GO names a section by its header up to the first space
+// (SectionName, common.go:862-881) and reads every section whose name starts
+// with "command" as a command (compiler.go:8709-8713, commit 54d4148a), so
+// "[Command 1]" is a command and "[Remap 1]" is no remap.
+func TestParse_SectionNamedCommandAnything_IsACommand(t *testing.T) {
+	src := "[Remap 1]\nx = y\n[Command 1]\nname = \"a\"\ncommand = a\n[Commands]\nname = \"b\"\ncommand = b\n"
+	got, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Command{{Name: "a", Input: "a"}, {Name: "b", Input: "b"}}
+	if !reflect.DeepEqual(got.Commands, want) || got.Remap != nil {
+		t.Errorf("Commands = %+v, Remap = %v, want %+v and no remap", got.Commands, got.Remap, want)
+	}
+}
+
+// Ikemen GO reads only the first [Remap] and [Defaults] (compiler.go:8648,
+// 8657, 8696) and keeps a repeated key's first value (IniSection.Parse,
+// common.go:1085-1088).
+func TestParse_RepeatedSectionsAndKeys_FirstWins(t *testing.T) {
+	src := `[Remap]
+a = b
+a = c
+[Remap]
+x = y
+[Defaults]
+command.time = 15
+command.time = 30
+[Defaults]
+command.buffer.time = 4
+[Command]
+name = "first"
+command = a
+time = 10
+name = "second"
+command = b
+time = 20
+`
+	got, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"a": "b"}; !reflect.DeepEqual(got.Remap, want) {
+		t.Errorf("Remap = %v, want %v", got.Remap, want)
+	}
+	if want := (CommandDefaults{Time: 15}); got.Defaults != want {
+		t.Errorf("Defaults = %+v, want %+v", got.Defaults, want)
+	}
+	if want := []Command{{Name: "first", Input: "a", Time: 10}}; !reflect.DeepEqual(got.Commands, want) {
+		t.Errorf("Commands = %+v, want %+v", got.Commands, want)
+	}
+}
+
+// A [Command] reads "time" and "buffer.time" only (compiler.go:8735-8745):
+// the [Defaults] spellings "command.time" and "command.buffer.time" are not
+// read there.
+func TestParse_CommandWithDefaultsSpellings_IgnoresThem(t *testing.T) {
+	src := "[Command]\nname = \"a\"\ncommand = a\ncommand.time = 5\ncommand.buffer.time = 2\n"
+	got, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Command{{Name: "a", Input: "a"}}; !reflect.DeepEqual(got.Commands, want) {
+		t.Errorf("Commands = %+v, want %+v", got.Commands, want)
 	}
 }

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A `.cmd` is read as Ikemen GO reads it: a section named `[Command 1]` (any name starting with "command") is a command, only the first `[Remap]` and the first `[Defaults]` are read, and a key written twice in a section keeps its first value. A command reads only `time` and `buffer.time`, not the `[Defaults]` spellings `command.time` and `command.buffer.time`. Over 523 real `.cmd` files, 34 of 52,633 commands change, each now matching Ikemen GO. Saving an edited `.cmd` changes the line that is read and leaves ignored repeats as they were written.
+
 ## [0.30.0] - 2026-12-13
 
 ### Fixed

@@ -238,14 +238,35 @@ func TestSerializeEdited_CommandAddedToFileWithOnlyStates_InsertedBeforeFirstSta
 
 func TestSerializeEdited_TimeWrittenWithBothSpellings_PatchesTheLineParseUses(t *testing.T) {
 	src := "[Command]\nname = \"a\"\ncommand.time = 5\ncommand = a\ntime = 7\nbuffer.time = 1\ncommand.buffer.time = 2\n"
-	want := "[Command]\nname = \"a\"\ncommand.time = 5\ncommand = a\ntime = 9\nbuffer.time = 1\ncommand.buffer.time = 4\n"
+	want := "[Command]\nname = \"a\"\ncommand.time = 5\ncommand = a\ntime = 9\nbuffer.time = 4\ncommand.buffer.time = 2\n"
 	expectEdit(t, src, want, func(f *CommandFile) {
-		if f.Commands[0].Time != 7 || f.Commands[0].BufferTime != 2 {
+		if f.Commands[0].Time != 7 || f.Commands[0].BufferTime != 1 {
 			t.Fatalf("parse precondition: %+v", f.Commands[0])
 		}
 		f.Commands[0].Time, f.Commands[0].BufferTime = 9, 4
 	})
-	src2 := "[Command]\nname = \"a\"\ntime = 7\ncommand = a\ncommand.time = 5\n"
-	want2 := "[Command]\nname = \"a\"\ntime = 7\ncommand = a\ncommand.time = 9\n"
-	expectEdit(t, src2, want2, func(f *CommandFile) { f.Commands[0].Time = 9 })
+}
+
+// A repeated key keeps its first value (common.go:1085-1088): an edit patches
+// that line, and the ignored repeat stays as written.
+func TestSerializeEdited_RepeatedKey_PatchesTheFirstLine(t *testing.T) {
+	src := "[Remap]\na = b\na = c\n\n[Defaults]\ncommand.time = 15\ncommand.time = 30\n\n[Command 1]\nname = \"a\"\ncommand = a\ncommand = b\n"
+	want := "[Remap]\na = x\na = c\n\n[Defaults]\ncommand.time = 20\ncommand.time = 30\n\n[Command 1]\nname = \"a\"\ncommand = d\ncommand = b\n"
+	expectEdit(t, src, want, func(f *CommandFile) {
+		f.Remap["a"] = "x"
+		f.Defaults.Time = 20
+		f.Commands[0].Input = "d"
+	})
+}
+
+// Only the first [Remap] and [Defaults] are read (compiler.go:8657, 8696): an
+// edit or an added key goes to the first one, the later ones stay as written.
+func TestSerializeEdited_RepeatedSections_EditsTheFirst(t *testing.T) {
+	src := "[Remap]\na = b\n\n[Remap]\na = c\n\n[Defaults]\ncommand.time = 15\n\n[Defaults]\ncommand.buffer.time = 3\n"
+	want := "[Remap]\na = x\nb = y\n\n[Remap]\na = c\n\n[Defaults]\ncommand.time = 15\ncommand.buffer.time = 2\n\n[Defaults]\ncommand.buffer.time = 3\n"
+	expectEdit(t, src, want, func(f *CommandFile) {
+		f.Remap["a"] = "x"
+		f.Remap["b"] = "y"
+		f.Defaults.BufferTime = 2
+	})
 }

@@ -43,8 +43,10 @@ var stateHeaderAttemptPattern = regexp.MustCompile(`(?i)^\[\s*state(\s|\]|$)`)
 // Parse reads MUGEN/Ikemen GO .cmd input-command text from r and returns the
 // CommandFile it describes.
 //
-// The "[Remap]", "[Defaults]", and "[Command]" sections (matched
-// case-insensitively) populate CommandFile.Remap/Defaults/Commands; any
+// Sections are picked as Ikemen GO picks them (see readSection): the first
+// "[Remap]" and the first "[Defaults]" populate CommandFile.Remap/Defaults,
+// and every section whose name starts with "command" ("[Command]",
+// "[Command 1]") adds a Command; a repeated key keeps its first value. Any
 // other section, including "[Statedef -1]" and its "[State ...]"
 // controllers, is skipped by this pass without validation — those are
 // parsed separately via cns.Parse (run against the same source) into
@@ -52,9 +54,9 @@ var stateHeaderAttemptPattern = regexp.MustCompile(`(?i)^\[\s*state(\s|\]|$)`)
 // package doc comment and
 // .vibe/decisions/025-cmd-package-reuses-cns-for-state-triggering-block.md.
 //
-// Within "[Defaults]"/"[Command]", "command.time"/"time" and
-// "command.buffer.time"/"buffer.time" (matched case-insensitively, with or
-// without the "command." prefix) set the numeric Time/BufferTime fields; a
+// "command.time" and "command.buffer.time" in "[Defaults]", "time" and
+// "buffer.time" in a command (matched case-insensitively) set the numeric
+// Time/BufferTime fields; a
 // value that doesn't parse as a literal integer is ignored, leaving the
 // field at zero, since this package has no expression grammar for these
 // fields (unlike cns.StateDef's HeaderExprs escape hatch — real .cmd files
@@ -175,6 +177,8 @@ func parseSections(r io.Reader) (CommandFile, error) {
 	var file CommandFile
 	var currentSection string
 	var currentCommand *Command
+	seenSections := map[string]bool{}
+	seenKeys := map[string]bool{}
 
 	lineNumber := 0
 	for scanner.Scan() {
@@ -197,23 +201,21 @@ func parseSections(r io.Reader) (CommandFile, error) {
 				continue
 			}
 
-			switch strings.ToLower(strings.TrimSpace(line[1 : len(line)-1])) {
-			case "remap":
-				currentSection = "remap"
-				currentCommand = nil
-			case "defaults":
-				currentSection = "defaults"
-				currentCommand = nil
+			seenKeys = map[string]bool{}
+			currentSection = readSection(line[1 : len(line)-1])
+			currentCommand = nil
+			switch currentSection {
+			case "remap", "defaults":
+				// Only the first [Remap] and [Defaults] are read
+				// (compiler.go:8648, 8657, 8696).
+				if seenSections[currentSection] {
+					currentSection = ""
+					break
+				}
+				seenSections[currentSection] = true
 			case "command":
-				currentSection = "command"
 				file.Commands = append(file.Commands, Command{})
 				currentCommand = &file.Commands[len(file.Commands)-1]
-			default:
-				// A "[Statedef ...]"/"[State ...]" block (handled by
-				// cns.Parse) or any other unrecognized section: its
-				// content has no place in this pass.
-				currentSection = ""
-				currentCommand = nil
 			}
 			continue
 		}
@@ -225,6 +227,13 @@ func parseSections(r io.Reader) (CommandFile, error) {
 			// cns.Parse already apply elsewhere in this repo.
 			continue
 		}
+		// A repeated key keeps its first value (IniSection.Parse,
+		// common.go:1085-1088).
+		lowerKey := normalizeCommandKey(key)
+		if seenKeys[lowerKey] {
+			continue
+		}
+		seenKeys[lowerKey] = true
 
 		switch currentSection {
 		case "remap":
@@ -271,15 +280,34 @@ func applyCommandField(c *Command, key, value string) {
 		c.Name = value
 	case "command":
 		c.Input = value
-	case "time", "command.time":
+	case "time":
 		if n, err := strconv.Atoi(value); err == nil {
 			c.Time = n
 		}
-	case "buffer.time", "command.buffer.time":
+	case "buffer.time":
 		if n, err := strconv.Atoi(value); err == nil {
 			c.BufferTime = n
 		}
 	}
+}
+
+// readSection returns "remap", "defaults" or "command" for a section header's
+// inner text, as Ikemen GO names sections (SectionName, common.go:862-881: the
+// text up to and including its first space, lower-cased) and picks the ones it
+// reads (compiler.go:8654-8713: "remap", "defaults", and any name starting
+// with "command"), or "" for any other section.
+func readSection(header string) string {
+	name := strings.ToLower(header)
+	if i := strings.IndexByte(name, ' '); i >= 0 {
+		name = name[:i+1]
+	}
+	switch {
+	case name == "remap", name == "defaults":
+		return name
+	case strings.HasPrefix(name, "command"):
+		return "command"
+	}
+	return ""
 }
 
 // normalizeCommandKey lowercases key for case-insensitive matching — real

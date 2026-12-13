@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 ---
 # First section and first key win, as Ikemen GO reads `.def` and `.cmd`
 
@@ -11,6 +11,9 @@ Found by the audit of 2026-11-21 (medium).
 🔒 MUST: Ikemen GO behaviour (roadmap decision `038`).
 
 ## Acceptance Criteria
-- [ ] Repeated sections after the first and repeated keys within a section are ignored, in `.def` and `.cmd`; `stN` / `palN` deduplicated by key
-- [ ] `[Command 1]` is read as a command
-- [ ] The edit paths patch the line that won
+- [x] Repeated sections after the first and repeated keys within a section are ignored, in `.def` and `.cmd`; `stN` / `palN` deduplicated by key
+- [x] `[Command 1]` is read as a command
+- [x] The edit paths patch the line that won
+
+## Notes
+The `.def` part (first section, first key, edit of the winning line) was already shipped by item 077 (commit d9ab88f); this item closed the `.cmd` part (2026-12-13).

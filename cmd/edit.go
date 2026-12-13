@@ -24,20 +24,23 @@ import (
 //   - Leading trivia (comments and blank lines directly above a header)
 //     belongs to that header's section and is deleted with it. A section runs
 //     from its trivia to the trivia of the next bracket line of any kind.
-//   - [Remap]: a changed value is patched on its (last) source line, keeping
+//   - Only the first [Remap] and [Defaults] are edited (Parse reads only
+//     those); a later one stays as written. A repeated key is patched on its
+//     first line, the one Parse keeps.
+//   - [Remap]: a changed value is patched on its source line, keeping
 //     key spelling, spacing, the trailing ";" comment and the line ending; a
 //     removed key's lines are deleted; new keys are appended, sorted, after
-//     the last key line of the last [Remap] section. A missing section is
+//     the last key line of the [Remap] section. A missing section is
 //     created (Serialize's text) just before the first [Defaults], [Command],
 //     [Statedef]/[State] section, or at end of file when there is none.
 //   - [Defaults]: command.time / command.buffer.time (any key casing) are
 //     patched in place; a newly needed key is appended after the last key
 //     line (time first); a missing section is created before the first
 //     [Command]/[Statedef]/[State] section, or at end of file.
-//   - [Command]: commands are aligned by longest common subsequence on full
+//   - [Command] (any section whose name starts with "command"): commands are aligned by longest common subsequence on full
 //     Command equality; unmatched runs are paired positionally as
 //     modifications: only the name/command/time/buffer.time lines that
-//     changed are patched (the last line when a key repeats), a zero
+//     changed are patched, a zero
 //     time/buffer.time deletes its line (zero means "not set"), a newly
 //     needed key is appended after the section's last key line (name,
 //     command, time, buffer.time order). A surplus edited command is inserted,
@@ -114,6 +117,7 @@ func indexText(src []byte) *textIndex {
 		}
 		return i
 	}
+	seenSections := map[sectionKind]bool{}
 	for b, h := range brackets {
 		end := len(ix.lines)
 		if b+1 < len(brackets) {
@@ -122,13 +126,21 @@ func indexText(src []byte) *textIndex {
 		line := stripComment(ix.lines[h])
 		s := section{kind: kindOther, trivia: trivia(h), header: h, end: end, keys: map[string][]int{}, lastKV: h}
 		if strings.HasSuffix(line, "]") {
-			switch strings.ToLower(strings.TrimSpace(line[1 : len(line)-1])) {
+			switch readSection(line[1 : len(line)-1]) {
 			case "remap":
 				s.kind = kindRemap
 			case "defaults":
 				s.kind = kindDefaults
 			case "command":
 				s.kind = kindCommand
+			}
+		}
+		if s.kind == kindRemap || s.kind == kindDefaults {
+			// A repeated [Remap] or [Defaults] is not read: Parse skips it.
+			if seenSections[s.kind] {
+				s.kind = kindOther
+			} else {
+				seenSections[s.kind] = true
 			}
 		}
 		if s.kind == kindOther && (statedefHeaderAttemptPattern.MatchString(line) || stateHeaderAttemptPattern.MatchString(line)) {
@@ -143,6 +155,16 @@ func indexText(src []byte) *textIndex {
 		ix.sections = append(ix.sections, s)
 	}
 	return ix
+}
+
+// firstOf returns the first section of kind, and whether there is one.
+func (ix *textIndex) firstOf(kind sectionKind) (section, bool) {
+	for _, s := range ix.sections {
+		if s.kind == kind {
+			return s, true
+		}
+	}
+	return section{}, false
 }
 
 // firstSection returns the trivia line of the first section whose kind is in
@@ -210,30 +232,21 @@ func patchLine(raw, val string) string {
 	return content[:vs] + val + content[ve:] + term
 }
 
-func lastLine(lines []int) int { return lines[len(lines)-1] }
-
-// setKey patches the line Parse retains for the key: the last line across
-// all spellings in names (the last one wins at parse time), or returns false
-// when none exists.
-func (p *editPlan) setKey(s section, val string, names ...string) bool {
-	line := -1
-	for _, n := range names {
-		if lines := s.keys[n]; len(lines) > 0 {
-			line = max(line, lastLine(lines))
-		}
-	}
-	if line < 0 {
+// setKey patches the line Parse retains for the key, its first one (a
+// repeated key keeps its first value), or returns false when none exists.
+func (p *editPlan) setKey(s section, val, name string) bool {
+	lines := s.keys[name]
+	if len(lines) == 0 {
 		return false
 	}
+	line := lines[0]
 	p.repl[line] = patchLine(p.ix.lines[line], val)
 	return true
 }
 
-func (p *editPlan) deleteKey(s section, names ...string) {
-	for _, n := range names {
-		for _, l := range s.keys[n] {
-			p.del[l] = true
-		}
+func (p *editPlan) deleteKey(s section, name string) {
+	for _, l := range s.keys[name] {
+		p.del[l] = true
 	}
 }
 
@@ -298,12 +311,7 @@ func align(n, m int, eq func(i, j int) bool) []pair {
 }
 
 func (p *editPlan) editRemap(base, edited map[string]string) {
-	var secs []section
-	for _, s := range p.ix.sections {
-		if s.kind == kindRemap {
-			secs = append(secs, s)
-		}
-	}
+	remap, found := p.ix.firstOf(kindRemap)
 	var added []string
 	for k, v := range edited {
 		old, had := base[k]
@@ -311,30 +319,22 @@ func (p *editPlan) editRemap(base, edited map[string]string) {
 			added = append(added, k)
 			continue
 		}
-		if old == v {
-			continue
-		}
-		for i := len(secs) - 1; i >= 0; i-- { // last section wins, like Parse
-			if p.setKey(secs[i], v, k) {
-				break
-			}
+		if old != v {
+			p.setKey(remap, v, k)
 		}
 	}
 	for k := range base {
 		if _, still := edited[k]; !still {
-			for _, s := range secs {
-				p.deleteKey(s, k)
-			}
+			p.deleteKey(remap, k)
 		}
 	}
 	sort.Strings(added)
 	if len(added) == 0 {
 		return
 	}
-	if len(secs) > 0 {
-		last := secs[len(secs)-1]
+	if found {
 		for _, k := range added {
-			p.insert(last.lastKV+1, p.gen(k+" = "+edited[k]+"\n"))
+			p.insert(remap.lastKV+1, p.gen(k+" = "+edited[k]+"\n"))
 		}
 		return
 	}
@@ -346,13 +346,8 @@ func (p *editPlan) editDefaults(base, edited CommandDefaults) error {
 	if base == edited {
 		return nil
 	}
-	var secs []section
-	for _, s := range p.ix.sections {
-		if s.kind == kindDefaults {
-			secs = append(secs, s)
-		}
-	}
-	if len(secs) == 0 {
+	defaults, found := p.ix.firstOf(kindDefaults)
+	if !found {
 		text, err := render(func(w io.Writer) error { return writeDefaultsSection(w, edited) })
 		if err != nil {
 			return err
@@ -360,24 +355,19 @@ func (p *editPlan) editDefaults(base, edited CommandDefaults) error {
 		p.insertSection(p.ix.firstSection(kindCommand, kindState), text)
 		return nil
 	}
-	last := secs[len(secs)-1]
 	fields := []struct {
 		old, val int
-		names    []string
+		name     string
 	}{
-		{base.Time, edited.Time, []string{"command.time"}},
-		{base.BufferTime, edited.BufferTime, []string{"command.buffer.time"}},
+		{base.Time, edited.Time, "command.time"},
+		{base.BufferTime, edited.BufferTime, "command.buffer.time"},
 	}
 	for _, f := range fields {
 		if f.old == f.val {
 			continue
 		}
-		patched := false
-		for i := len(secs) - 1; i >= 0 && !patched; i-- {
-			patched = p.setKey(secs[i], fmt.Sprint(f.val), f.names...)
-		}
-		if !patched {
-			p.insert(last.lastKV+1, p.gen(fmt.Sprintf("%s = %d\n", f.names[0], f.val)))
+		if !p.setKey(defaults, fmt.Sprint(f.val), f.name) {
+			p.insert(defaults.lastKV+1, p.gen(fmt.Sprintf("%s = %d\n", f.name, f.val)))
 		}
 	}
 	return nil
@@ -396,18 +386,18 @@ func (p *editPlan) editCommand(s section, b, e Command) {
 	}
 	numeric := []struct {
 		old, val int
-		names    []string
+		name     string
 	}{
-		{b.Time, e.Time, []string{"time", "command.time"}},
-		{b.BufferTime, e.BufferTime, []string{"buffer.time", "command.buffer.time"}},
+		{b.Time, e.Time, "time"},
+		{b.BufferTime, e.BufferTime, "buffer.time"},
 	}
 	for _, f := range numeric {
 		switch {
 		case f.old == f.val:
 		case f.val == 0:
-			p.deleteKey(s, f.names...)
-		case !p.setKey(s, fmt.Sprint(f.val), f.names...):
-			p.insert(s.lastKV+1, p.gen(fmt.Sprintf("%s = %d\n", f.names[0], f.val)))
+			p.deleteKey(s, f.name)
+		case !p.setKey(s, fmt.Sprint(f.val), f.name):
+			p.insert(s.lastKV+1, p.gen(fmt.Sprintf("%s = %d\n", f.name, f.val)))
 		}
 	}
 }
