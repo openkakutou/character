@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-13
+
 ### Fixed
 - A `.cmd` is read as Ikemen GO reads it: a section named `[Command 1]` (any name starting with "command") is a command, only the first `[Remap]` and the first `[Defaults]` are read, and a key written twice in a section keeps its first value. A command reads only `time` and `buffer.time`, not the `[Defaults]` spellings `command.time` and `command.buffer.time`. Over 523 real `.cmd` files, 34 of 52,633 commands change, each now matching Ikemen GO. Saving an edited `.cmd` changes the line that is read and leaves ignored repeats as they were written.
 
@@ -352,7 +354,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `.sff` v1 sprites can now have their actual decoded pixel data resolved through the same public API as their palette, so a caller can get a sprite's real image, not just its dimensions; validated against real, unmodified MUGEN/Ikemen character files rather than only hand-built test data, which surfaced and fixed two long-standing decoding inaccuracies for real files — a sprite whose stored "linked sprite" reference points at itself or a later sprite now correctly falls back to its own image instead of misreading unrelated data, and a sprite's own color palette is now located correctly for every real file layout, not just the common case; a sprite with a corrupted or nonsensical declared size now falls back to a blank placeholder image instead of risking a crash
 - A character (name, animations, sprites, combat logic) can now be loaded directly in a web browser, no local Go installation required: tagging a new release automatically publishes a downloadable WebAssembly build of the library alongside the small glue file it needs to run
 
-[Unreleased]: https://github.com/openkakutou/character/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/openkakutou/character/compare/v0.30.1...HEAD
+[0.30.1]: https://github.com/openkakutou/character/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/openkakutou/character/compare/v0.29.4...v0.30.0
 [0.29.4]: https://github.com/openkakutou/character/compare/v0.29.3...v0.29.4
 [0.29.3]: https://github.com/openkakutou/character/compare/v0.29.2...v0.29.3
