@@ -6,6 +6,7 @@
 package textbom
 
 import (
+	"bufio"
 	"bytes"
 	"io"
 )
@@ -54,4 +55,13 @@ func (m *markWriter) Write(p []byte) (int, error) {
 		}
 	}
 	return m.w.Write(p)
+}
+
+// Lines returns a scanner over the lines of text with no limit on a line's
+// length: Ikemen GO splits the whole text on newlines (SplitAndTrim,
+// src/common.go:799), so a line of any length is read.
+func Lines(text []byte) *bufio.Scanner {
+	scanner := bufio.NewScanner(bytes.NewReader(text))
+	scanner.Buffer(nil, len(text)+2) // never smaller than the text, so never too short for a line
+	return scanner
 }

@@ -96,18 +96,6 @@ func TestSerializeCmd_EmptyOriginal_SerializesFreshForNewCommandFile(t *testing.
 	}
 }
 
-func TestSerializeCmd_MalformedOriginal_ReturnsDescriptiveError(t *testing.T) {
-	malformed := []byte(unparsableText)
-
-	_, err := SerializeCmd(malformed, cmd.CommandFile{})
-	if err == nil {
-		t.Fatalf("expected an error for a malformed original .cmd, got nil")
-	}
-	if !strings.Contains(err.Error(), "cmd:") {
-		t.Fatalf("expected error to mention the cmd package's own diagnostic, got: %v", err)
-	}
-}
-
 func TestSerializeCmd_WithEdits_KeepsUnrelatedComment(t *testing.T) {
 	original := []byte("; my note\n[Command]\nname = \"a\"\ncommand = a\ntime = 1\n")
 	file, err := cmd.Parse(strings.NewReader(string(original)))

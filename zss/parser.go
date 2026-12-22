@@ -4,7 +4,6 @@ package zss
 
 import (
 	"bufio"
-	"bytes"
 	"fmt"
 	"io"
 	"regexp"
@@ -50,8 +49,7 @@ func Parse(r io.Reader) (Script, error) {
 	if err != nil {
 		return Script{}, fmt.Errorf("zss: reading script source: %w", err)
 	}
-	scanner := bufio.NewScanner(bytes.NewReader(text))
-	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
+	scanner := textbom.Lines(text)
 
 	var script Script
 	var current *Block
@@ -124,10 +122,6 @@ func Parse(r io.Reader) (Script, error) {
 		bodyLines = append(bodyLines, line)
 	}
 	flushBody()
-
-	if err := scanner.Err(); err != nil {
-		return Script{}, fmt.Errorf("zss: reading script source: %w", err)
-	}
 
 	script.Preamble = joinLines(preambleLines)
 	return script, nil

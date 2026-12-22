@@ -57,3 +57,22 @@ func TestWithMarkWritesTheMarkForAnEmptyWrite(t *testing.T) {
 		t.Errorf("out = %q; want the mark", out.String())
 	}
 }
+
+func TestLinesReadsALineLongerThan64KiB(t *testing.T) {
+	long := strings.Repeat("x", 3<<20)
+	scanner := Lines([]byte("a\r\n" + long + "\nb"))
+	var got []string
+	for scanner.Scan() {
+		got = append(got, scanner.Text())
+	}
+	if scanner.Err() != nil || len(got) != 3 || got[0] != "a" || got[1] != long || got[2] != "b" {
+		t.Errorf("lines = %d, err = %v; want a, the 3 MiB line, b", len(got), scanner.Err())
+	}
+}
+
+func TestLinesReadsEmptyText(t *testing.T) {
+	scanner := Lines(nil)
+	if scanner.Scan() || scanner.Err() != nil {
+		t.Errorf("empty text gave a line or an error: %v", scanner.Err())
+	}
+}

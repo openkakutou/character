@@ -3,7 +3,6 @@
 package cmd
 
 import (
-	"bufio"
 	"bytes"
 	"fmt"
 	"io"
@@ -53,10 +52,7 @@ func Parse(r io.Reader) (CommandFile, error) {
 		return CommandFile{}, fmt.Errorf("cmd: reading command source: %w", err)
 	}
 
-	file, err := parseSections(bytes.NewReader(source))
-	if err != nil {
-		return CommandFile{}, err
-	}
+	file := parseSections(source)
 
 	withHeader, injected := ensureImplicitStatedef(source)
 	states, err := cns.Parse(bytes.NewReader(withHeader))
@@ -87,7 +83,7 @@ func Parse(r io.Reader) (CommandFile, error) {
 // "[State ...]" header is returned unmodified. It reports whether it
 // injected the header.
 func ensureImplicitStatedef(source []byte) ([]byte, bool) {
-	scanner := bufio.NewScanner(bytes.NewReader(source))
+	scanner := textbom.Lines(source)
 
 	injectBeforeLine := 0
 	lineNumber := 0
@@ -143,8 +139,8 @@ func parseRealStates(source []byte) ([]cns.StateDef, error) {
 
 // parseSections reads the "[Remap]"/"[Defaults]"/"[Command]" sections of a
 // .cmd file's text, ignoring every other section (left for cns.Parse).
-func parseSections(r io.Reader) (CommandFile, error) {
-	scanner := bufio.NewScanner(r)
+func parseSections(source []byte) CommandFile {
+	scanner := textbom.Lines(source)
 
 	var file CommandFile
 	var currentSection string
@@ -219,11 +215,7 @@ func parseSections(r io.Reader) (CommandFile, error) {
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
-		return CommandFile{}, fmt.Errorf("cmd: reading command source: %w", err)
-	}
-
-	return file, nil
+	return file
 }
 
 // applyDefaultsField applies a single key=value line to a CommandDefaults

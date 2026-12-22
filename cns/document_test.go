@@ -95,17 +95,6 @@ func TestParseDocument_EmptyInput_SerializeReproducesEmptySource(t *testing.T) {
 	}
 }
 
-// ParseDocument delegates to Parse, so a source Parse cannot read is an error
-// here too. A Statedef number is never one (any text is a number for Ikemen
-// GO): the line scanner's 64 KiB limit is what is left to fail on.
-func TestParseDocument_UnreadableSource_ReturnsError(t *testing.T) {
-	src := "[Statedef 0]\n" + strings.Repeat("x", 70000) + "\n" // over the line scanner's 64 KiB
-	_, err := ParseDocument(strings.NewReader(src))
-	if err == nil {
-		t.Fatal("expected an error for a line over the scanner limit, got nil")
-	}
-}
-
 // An unclosed bracket line that isn't a Statedef/State header attempt (e.g.
 // a decorative section banner) is tolerated by Parse (backlog item 053);
 // ParseDocument, which delegates to Parse, must not error on it either.

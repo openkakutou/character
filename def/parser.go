@@ -3,8 +3,6 @@
 package def
 
 import (
-	"bufio"
-	"bytes"
 	"fmt"
 	"io"
 	"regexp"
@@ -78,7 +76,7 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 	if err != nil {
 		return CharacterInfo{}, fmt.Errorf("def: reading character definition source: %w", err)
 	}
-	scanner := bufio.NewScanner(bytes.NewReader(text))
+	scanner := textbom.Lines(text)
 
 	var info CharacterInfo
 	var currentSection string
@@ -186,10 +184,6 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 			}
 			// Any other key within [Files] is unrecognized and ignored.
 		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		return CharacterInfo{}, fmt.Errorf("def: reading character definition source: %w", err)
 	}
 
 	if len(stateFiles) > 0 {

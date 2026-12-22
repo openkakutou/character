@@ -3,8 +3,6 @@
 package cns
 
 import (
-	"bufio"
-	"bytes"
 	"fmt"
 	"io"
 	"slices"
@@ -79,7 +77,7 @@ func Parse(r io.Reader) ([]StateDef, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cns: reading combat logic source: %w", err)
 	}
-	scanner := bufio.NewScanner(bytes.NewReader(text))
+	scanner := textbom.Lines(text)
 
 	var states []StateDef
 	var current *StateDef
@@ -147,10 +145,6 @@ func Parse(r io.Reader) ([]StateDef, error) {
 		if err := applyStatedefField(current, key, value); err != nil {
 			return nil, fmt.Errorf("cns: line %d: %w", lineNumber, err)
 		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("cns: reading combat logic source: %w", err)
 	}
 
 	var seen []bool

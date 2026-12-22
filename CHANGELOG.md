@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A line of any length is read in `.def`, `.cns`, `.cmd` and `.zss` files, as in Ikemen GO: over 64 KiB, the whole file used to fail.
+
 ## [0.33.0] - 2026-12-22
 
 ### Added

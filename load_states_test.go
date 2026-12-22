@@ -193,8 +193,8 @@ func TestLoad_StateFileFoundNowhere_ReportedAndOthersMerged(t *testing.T) {
 	}
 }
 
-func TestLoad_MalformedCnsStateFile_ReportedAndOthersMerged(t *testing.T) {
-	path := writeStatesCharacter(t, "", "st = bad.cns\nst1 = a.cns\n", map[string]string{"bad.cns": unparsableText, "a.cns": statedefs(200)})
+func TestLoad_MalformedZssStateFile_ReportedAndOthersMerged(t *testing.T) {
+	path := writeStatesCharacter(t, "", "st = bad.zss\nst1 = a.cns\n", map[string]string{"bad.zss": "[Statedef 1; type: S\n", "a.cns": statedefs(200)})
 	c, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load must succeed, got %v", err)
@@ -202,8 +202,8 @@ func TestLoad_MalformedCnsStateFile_ReportedAndOthersMerged(t *testing.T) {
 	if want := "200:a.cns"; describe(c.States) != want {
 		t.Errorf("States = %q, want %q", describe(c.States), want)
 	}
-	if len(c.StateErrors) != 1 || c.StateErrors[0].File != "bad.cns" || !strings.Contains(c.StateErrors[0].Error, "parsing") {
-		t.Errorf("StateErrors = %+v, want one parsing error naming bad.cns", c.StateErrors)
+	if len(c.StateErrors) != 1 || c.StateErrors[0].File != "bad.zss" || !strings.Contains(c.StateErrors[0].Error, "parsing") {
+		t.Errorf("StateErrors = %+v, want one parsing error naming bad.zss", c.StateErrors)
 	}
 }
 
