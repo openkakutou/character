@@ -80,7 +80,19 @@ const (
 type StateDef struct {
 	// Number is the state number this block defines (the N in
 	// [Statedef N]).
+	//
+	// Ikemen GO reads the number as scanStateDef does (compiler.go:7759-7792,
+	// commit 54d4148a): "+1" is its special state -10, a number followed by
+	// text ("5, label") is that number, and text that is no number is 0.
+	// "const(name)" is the character's constant of that name, which this
+	// library does not read: Number is 0 there and ConstantName gives the
+	// name, for the consumer that reads the constants to resolve.
 	Number int `json:"number"`
+	// NumberRaw is the number as written, for the forms where it is not the
+	// decimal of Number: "const(name)", "+1" (Number -10), "+5", and text
+	// ("abc", Number 0). Empty for a plain integer. Serialize and the edit
+	// path write it in place of Number, so a state keeps how it was written.
+	NumberRaw string `json:"numberRaw,omitempty"`
 	// Type is the state's classification ("type" parameter).
 	Type StateType `json:"type"`
 	// MoveType is the state's move classification ("movetype" parameter).

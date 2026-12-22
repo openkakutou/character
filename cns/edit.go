@@ -49,9 +49,8 @@ import (
 //   - Generated lines use the file's dominant line ending.
 
 var (
-	headerNumberPattern = regexp.MustCompile(`(?i)^(\s*\[\s*statedef\s+)-?\d+`)
-	triggerNumPattern   = regexp.MustCompile(`(?i)^trigger(\d+)$`)
-	headerKeys          = map[string]bool{"type": true, "movetype": true, "physics": true, "anim": true, "ctrl": true,
+	triggerNumPattern = regexp.MustCompile(`(?i)^trigger(\d+)$`)
+	headerKeys        = map[string]bool{"type": true, "movetype": true, "physics": true, "anim": true, "ctrl": true,
 		"poweradd": true, "juggle": true, "facep2": true, "hitdefpersist": true, "movehitpersist": true,
 		"hitcountpersist": true, "sprpriority": true}
 )
@@ -307,7 +306,7 @@ func ctrlEqual(a, b Controller) bool {
 }
 
 func stateEqual(a, b StateDef) bool {
-	return a.Number == b.Number && slices.Equal(headerFields(a), headerFields(b)) &&
+	return a.Number == b.Number && a.NumberRaw == b.NumberRaw && slices.Equal(headerFields(a), headerFields(b)) &&
 		slices.EqualFunc(a.Controllers, b.Controllers, ctrlEqual)
 }
 
@@ -322,11 +321,10 @@ func blockText(render func(w io.Writer) error) (string, error) {
 
 func (p *plan) editState(sp stateSpan, b, e StateDef) error {
 	idx := p.idx
-	if b.Number != e.Number {
+	if b.Number != e.Number || b.NumberRaw != e.NumberRaw {
 		raw := idx.lines[sp.header]
-		if m := headerNumberPattern.FindStringSubmatchIndex(raw); m != nil {
-			p.repl[sp.header] = raw[:m[3]] + strconv.Itoa(e.Number) + raw[m[1]:]
-		}
+		_, _, start, end := parseStatedefNumber(raw)
+		p.repl[sp.header] = raw[:start] + numberText(e) + raw[end:]
 	}
 	bf, ef := headerFields(b), headerFields(e)
 	var added []string
@@ -455,7 +453,9 @@ func (p *plan) editController(cs ctrlSpan, number int, b, e Controller) error {
 func (idx *sourceIndex) edit(w io.Writer, base, edited []StateDef) error {
 	p := &plan{idx: idx, del: make([]bool, len(idx.lines)), repl: map[int]string{}, ins: map[int][]string{}}
 	lastSrc := -1
-	for _, pr := range align(len(base), len(edited), func(i, j int) bool { return base[i].Number == edited[j].Number }) {
+	for _, pr := range align(len(base), len(edited), func(i, j int) bool {
+		return base[i].Number == edited[j].Number && base[i].NumberRaw == edited[j].NumberRaw
+	}) {
 		switch {
 		case pr.j < 0:
 			p.remove(idx.states[pr.i].trivia, idx.states[pr.i].end)

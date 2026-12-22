@@ -97,7 +97,7 @@ func TestSerializeCmd_EmptyOriginal_SerializesFreshForNewCommandFile(t *testing.
 }
 
 func TestSerializeCmd_MalformedOriginal_ReturnsDescriptiveError(t *testing.T) {
-	malformed := []byte("[Statedef abc]\n")
+	malformed := []byte(unparsableText)
 
 	_, err := SerializeCmd(malformed, cmd.CommandFile{})
 	if err == nil {

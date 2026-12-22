@@ -80,7 +80,7 @@ func TestParseDocument_EmptyInput_SerializeReproducesEmptySource(t *testing.T) {
 }
 
 func TestParseDocument_MalformedSource_ReturnsError(t *testing.T) {
-	src := "[Statedef abc]\n"
+	src := "[Statedef 0]\n" + strings.Repeat("x", 70000) + "\n" // over the line scanner's 64 KiB
 	_, err := ParseDocument(strings.NewReader(src))
 	if err == nil {
 		t.Fatal("expected an error for malformed source, got nil")

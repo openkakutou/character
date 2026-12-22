@@ -124,7 +124,7 @@ func TestParseCmd_EmptyInput_ReturnsNormalizedZeroValue(t *testing.T) {
 // a descriptive error rather than panicking — the error path the WASM
 // entrypoint's own never-throws guarantee relies on.
 func TestParseCmd_MalformedInput_ReturnsDescriptiveError(t *testing.T) {
-	src := []byte("[Statedef abc]\n")
+	src := []byte(unparsableText)
 
 	_, err := ParseCmd(src)
 	if err == nil {

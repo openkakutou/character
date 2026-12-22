@@ -271,20 +271,6 @@ value = 100
 	}
 }
 
-func TestParse_MalformedStatedefHeader_ReturnsErrorNamingTheLine(t *testing.T) {
-	src := `[Statedef abc]
-type = S
-`
-
-	_, err := Parse(strings.NewReader(src))
-	if err == nil {
-		t.Fatal("expected an error for the malformed Statedef header, got nil")
-	}
-	if !strings.Contains(err.Error(), "line 1") {
-		t.Errorf("expected error to identify line 1, got: %v", err)
-	}
-}
-
 // Real MUGEN/Ikemen .cns files widely write "[State <label>]" with no state
 // number at all (e.g. "[State removeexplod]") instead of "[State N]" — real
 // engines tolerate this. cns.Controller never stored the header's own number

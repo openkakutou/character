@@ -86,6 +86,13 @@ func mergeStates(files []parsedStateFile, ikemen bool) ([]State, []StateError) {
 	for _, file := range files {
 		seenInFile := map[int]bool{}
 		for _, def := range file.cns {
+			if _, isConst := def.ConstantName(); isConst {
+				errs = append(errs, StateError{
+					File:  file.file,
+					Error: fmt.Sprintf("character: state file %q: Statedef %q is a constant of the character, which this library does not read", file.file, def.NumberRaw),
+				})
+				continue
+			}
 			if seenInFile[def.Number] {
 				continue
 			}

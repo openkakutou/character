@@ -100,7 +100,7 @@ func TestLoad_MissingCmdFile_NonFatalWithCommandError(t *testing.T) {
 }
 
 func TestLoad_MalformedCmdFile_NonFatalWithCommandError(t *testing.T) {
-	c, err := Load(writeCmdFixtureCharacter(t, true, true, "[Statedef abc]\n"))
+	c, err := Load(writeCmdFixtureCharacter(t, true, true, unparsableText))
 	if err != nil {
 		t.Fatalf("Load must succeed when .cmd is malformed, got: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestLoadBytes_NoCmdBytes_NoErrorAndNonNullJSON(t *testing.T) {
 
 func TestLoadBytes_MalformedCmdBytes_NonFatalWithCommandError(t *testing.T) {
 	defBytes, airBytes, sffBytes, cnsBytes := fixtureCharacterBytes(t)
-	c, err := LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, nil, []byte("[Statedef abc]\n"), nil, nil)
+	c, err := LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, nil, []byte(unparsableText), nil, nil)
 	if err != nil {
 		t.Fatalf("LoadBytes must not fail on malformed cmd: %v", err)
 	}
@@ -203,3 +203,9 @@ func TestLoadBytes_MalformedCmdBytes_NonFatalWithCommandError(t *testing.T) {
 		t.Errorf("Commands must be normalized empty, got %+v", c.Commands)
 	}
 }
+
+// unparsableText is state text the parsers refuse: a line over the 64 KiB
+// limit of their line scanner is the one way left for text to fail, a
+// Statedef number being any text for Ikemen GO. When that limit goes, use a
+// reader that fails instead.
+var unparsableText = "[Statedef 0]\n" + strings.Repeat("x", 70000) + "\n"

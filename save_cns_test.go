@@ -94,7 +94,7 @@ func TestSerializeCns_EmptyOriginal_SerializesFreshForNewStates(t *testing.T) {
 }
 
 func TestSerializeCns_MalformedOriginal_ReturnsDescriptiveError(t *testing.T) {
-	malformed := []byte("[Statedef abc]\ntype = S\n")
+	malformed := []byte(unparsableText)
 
 	_, err := SerializeCns(malformed, nil)
 	if err == nil {

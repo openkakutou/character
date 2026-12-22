@@ -7,20 +7,12 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/openkakutou/character/internal/textbom"
 )
-
-// statedefNumberPattern reads the state number that follows "[Statedef " in a
-// header IsStatedefHeader accepted. Whatever follows the number is ignored,
-// as Ikemen GO reads the number with Atoi, which stops at the first
-// non-digit (scanStateDef, compiler.go:7759-7792, commit 54d4148a):
-// "[Statedef 0, Standing]", "[Statedef 1051 - Throw]" and
-// "[Statedef 20005<Shift-JIS label>]" are states 0, 1051 and 20005.
-var statedefNumberPattern = regexp.MustCompile(`^\s*(-?\d+)`)
 
 // headerText returns a line the way Ikemen GO reads it before looking for a
 // header: its ";" comment cut, outer spaces trimmed, lower-cased.
@@ -111,15 +103,8 @@ func Parse(r io.Reader) ([]StateDef, error) {
 			}
 
 			if IsStatedefHeader(line) {
-				m := statedefNumberPattern.FindStringSubmatch(line[len("[statedef "):])
-				if m == nil {
-					return nil, fmt.Errorf("cns: line %d: malformed Statedef header %q", lineNumber, line)
-				}
-				number, err := strconv.Atoi(m[1])
-				if err != nil {
-					return nil, fmt.Errorf("cns: line %d: invalid Statedef number %q: %w", lineNumber, m[1], err)
-				}
-				states = append(states, StateDef{Number: number})
+				number, raw, _, _ := parseStatedefNumber(line)
+				states = append(states, StateDef{Number: number, NumberRaw: raw})
 				current = &states[len(states)-1]
 				currentCtrl = nil
 				reading = true
@@ -168,8 +153,10 @@ func Parse(r io.Reader) ([]StateDef, error) {
 		return nil, fmt.Errorf("cns: reading combat logic source: %w", err)
 	}
 
+	var seen []bool
 	for i := range states {
 		for j := range states[i].Controllers {
+			markLowerGroupMissing(&states[i].Controllers[j], &seen)
 			truncateTriggerGroups(&states[i].Controllers[j])
 		}
 	}
@@ -184,6 +171,9 @@ func applyControllerField(c *Controller, key, value string) {
 	switch {
 	case strings.HasPrefix(strings.ToLower(key), "trigger"):
 		c.Triggers = append(c.Triggers, value)
+		if c.TriggerLines == nil {
+			c.TriggerLines = make([]TriggerLine, 0, 4) // most controllers have a few
+		}
 		addToTriggerGroup(c, strings.ToLower(key)[len("trigger"):], value)
 	case strings.EqualFold(key, "type"):
 		c.Type = value
@@ -218,27 +208,41 @@ func addToTriggerGroup(c *Controller, suffix, value string) {
 	if err != nil || n > 65536 {
 		return
 	}
-	c.TriggerLines = append(c.TriggerLines, TriggerLine{Group: n, Text: value, LowerGroupMissing: lowerGroupMissing(c.TriggerLines, n)})
+	c.TriggerLines = append(c.TriggerLines, TriggerLine{Group: n, Text: value})
 	for len(c.TriggerGroups) < n {
 		c.TriggerGroups = append(c.TriggerGroups, nil)
 	}
 	c.TriggerGroups[n-1] = append(c.TriggerGroups[n-1], value)
 }
 
-// lowerGroupMissing reports whether some group below n has no line in lines,
-// which is what Ikemen GO checks when it reads a trigger<n> line
-// (compiler.go:7350-7383).
-func lowerGroupMissing(lines []TriggerLine, n int) bool {
-	seen := make(map[int]bool, len(lines))
-	for _, line := range lines {
-		seen[line.Group] = true
+// markLowerGroupMissing sets LowerGroupMissing on the trigger lines of c: a
+// line of group n is read while a lower group is missing when some group
+// below n has no earlier line (what Ikemen GO checks at compiler.go:7350-7383).
+// It is one pass: lowest is the smallest group number with no line yet, and
+// seen, reused from one controller to the next, tells the numbers above it
+// that already have one.
+func markLowerGroupMissing(c *Controller, seen *[]bool) {
+	if len(c.TriggerLines) == 0 {
+		return
 	}
-	for g := 1; g < n; g++ {
-		if !seen[g] {
-			return true
+	top := 0
+	for _, line := range c.TriggerLines {
+		top = max(top, line.Group)
+	}
+	*seen = slices.Grow((*seen)[:0], top+2)[:top+2]
+	clear(*seen)
+	lowest := 1
+	for i := range c.TriggerLines {
+		group := c.TriggerLines[i].Group
+		if group == 0 {
+			continue
+		}
+		c.TriggerLines[i].LowerGroupMissing = lowest < group
+		(*seen)[group] = true
+		for (*seen)[lowest] {
+			lowest++
 		}
 	}
-	return false
 }
 
 // truncateTriggerGroups drops every group from the first missing number on:

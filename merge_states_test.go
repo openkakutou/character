@@ -117,6 +117,18 @@ func TestMergeStates_ZssStatedefWithSymbolicNumber_ReportedNotKeyed(t *testing.T
 	}
 }
 
+func TestMergeStates_CnsStatedefWithConst_ReportedNotKeyedAsStateZero(t *testing.T) {
+	file := cnsFile("a.cns", 0, 200)
+	file.cns = append(file.cns, cns.StateDef{NumberRaw: "const(StateDizzy)"}, cns.StateDef{Number: -10, NumberRaw: "+1"})
+	got, errs := mergeStates([]parsedStateFile{file}, false)
+	if want := "0:a.cns 200:a.cns -10:a.cns"; describe(got) != want {
+		t.Errorf("got %q, want %q (the const state is not state 0; +1 is state -10)", describe(got), want)
+	}
+	if len(errs) != 1 || errs[0].File != "a.cns" || !strings.Contains(errs[0].Error, "const(StateDizzy)") {
+		t.Errorf("errs = %+v, want one naming a.cns and the const(...) number", errs)
+	}
+}
+
 func TestMergeStates_NoFiles_ReturnsNonNilEmpty(t *testing.T) {
 	got, errs := mergeStates(nil, true)
 	if got == nil || len(got) != 0 || errs != nil {

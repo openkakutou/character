@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -254,6 +255,13 @@ func editStates(states []cns.StateDef) bool {
 	for i := range states {
 		if _, expr := states[i].HeaderExprs["anim"]; !expr {
 			states[i].Anim++
+			// Written records what the file says, and the edit writes the new
+			// value (patching the "anim" line, or adding one), so the model the
+			// re-parse must give back carries it.
+			if states[i].Written == nil {
+				states[i].Written = map[string]string{}
+			}
+			states[i].Written["anim"] = strconv.Itoa(states[i].Anim)
 			return true
 		}
 	}
@@ -369,6 +377,12 @@ func corpusCmd(data []byte) (bool, bool, string) {
 			return false, true, ""
 		}
 		fresh.File.Commands[0].Time++
+	}
+	// A file with no [Statedef -1] reads one in front of its first [State]
+	// (States), which Ikemen GO does not (RealStates). Giving that header a key
+	// writes it for real, so the re-parse then reads it too (backlog item 099).
+	if len(fresh.File.RealStates) < len(fresh.File.States) && fresh.File.States[0].Anim != doc.File.States[0].Anim {
+		fresh.File.RealStates = fresh.File.States
 	}
 	out, err := SerializeCmd(data, fresh.File)
 	if err != nil {

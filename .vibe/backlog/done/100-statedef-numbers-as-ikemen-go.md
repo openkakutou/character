@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 depends_on: []
 ---
 # Statedef numbers written +1, const(...) or as text
@@ -9,4 +9,7 @@ Ikemen GO reads `[Statedef +1]` as its special state -10, `[Statedef const(name)
 🔒 MUST: MUGEN 1.0/1.1 and Ikemen GO, verified against Ikemen GO (roadmap decision 038).
 
 ## Acceptance Criteria
-- [ ] The three forms give Ikemen GO's state number, and saving an edited file keeps how the number was written
+- [x] The three forms give Ikemen GO's state number, and saving an edited file keeps how the number was written
+
+## Result
+`+1` is -10, `+N` is N, text is 0, as scanStateDef and Atoi read them (54d4148a). `const(name)` is given by `StateDef.ConstantName()`: the library does not read the constants, so the engine resolves it (engine#115); such a state is reported instead of being taken for state 0.

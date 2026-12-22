@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 )
 
 // Serialize writes states to w as MUGEN/Ikemen GO .cns text, emitting one
@@ -51,7 +52,7 @@ func Serialize(w io.Writer, states []StateDef) error {
 // and item 046) writes that raw, unevaluated text verbatim instead of the
 // typed field's (necessarily zero) formatted value.
 func writeStatedefHeader(w io.Writer, state StateDef) error {
-	if _, err := fmt.Fprintf(w, "[Statedef %d]\n", state.Number); err != nil {
+	if _, err := fmt.Fprintf(w, "[Statedef %s]\n", numberText(state)); err != nil {
 		return fmt.Errorf("cns: writing Statedef %d header: %w", state.Number, err)
 	}
 
@@ -156,4 +157,13 @@ func boolToStr(b bool) string {
 		return "1"
 	}
 	return "0"
+}
+
+// numberText is how a Statedef header writes the state's number: as it was
+// written when it was not a plain integer, else its decimal.
+func numberText(state StateDef) string {
+	if state.NumberRaw != "" {
+		return state.NumberRaw
+	}
+	return strconv.Itoa(state.Number)
 }

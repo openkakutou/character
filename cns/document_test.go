@@ -95,19 +95,14 @@ func TestParseDocument_EmptyInput_SerializeReproducesEmptySource(t *testing.T) {
 	}
 }
 
-// ParseDocument delegates to Parse (see its own tests for the recovery
-// behavior on a Statedef/State header missing its closing "]" — backlog
-// item 042; and for the tolerance of an unclosed bracket line that isn't a
-// header attempt at all — backlog item 053); this only needs to confirm a
-// genuine typo in one of this package's own two known headers still
-// surfaces as an error here too.
-func TestParseDocument_MalformedHeaderSource_ReturnsError(t *testing.T) {
-	src := `[Statedef abc]
-type = S
-`
+// ParseDocument delegates to Parse, so a source Parse cannot read is an error
+// here too. A Statedef number is never one (any text is a number for Ikemen
+// GO): the line scanner's 64 KiB limit is what is left to fail on.
+func TestParseDocument_UnreadableSource_ReturnsError(t *testing.T) {
+	src := "[Statedef 0]\n" + strings.Repeat("x", 70000) + "\n" // over the line scanner's 64 KiB
 	_, err := ParseDocument(strings.NewReader(src))
 	if err == nil {
-		t.Fatal("expected an error for a malformed Statedef header, got nil")
+		t.Fatal("expected an error for a line over the scanner limit, got nil")
 	}
 }
 
