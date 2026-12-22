@@ -33,7 +33,7 @@ import (
 //     Statedef), using Serialize's text. Surplus source StateDefs are
 //     deleted with their controllers.
 //   - Inside a modified StateDef each header field whose value changed is
-//     patched on its (last) source line; a changed field with no source line
+//     patched on its (first) source line; a changed field with no source line
 //     is added after the last key line of the header.
 //   - Controllers are aligned the same way, by full equality. A modified
 //     controller is patched in place: the `type` line; triggers matched by
@@ -43,9 +43,9 @@ import (
 //     trigger key, or "trigger1" when that key has no number); parameters
 //     (changed value patched, removed key's line deleted, new keys added
 //     sorted after the last parameter line). Patching keeps key spelling,
-//     the trailing ";" comment and the line ending. A controller whose
-//     source repeats a parameter key is regenerated alone with Serialize's
-//     controller text, keeping its leading trivia.
+//     the trailing ";" comment and the line ending. Where a name is written
+//     twice in a block, the first line is the one that counts (as in Ikemen
+//     GO) and is the one patched; a removed parameter loses all its lines.
 //   - Generated lines use the file's dominant line ending.
 
 var (
@@ -189,7 +189,9 @@ func indexSource(src []byte) *sourceIndex {
 				case strings.HasPrefix(lk, "trigger"):
 					cs.triggers = append(cs.triggers, kvRef{i, key})
 				case lk == "type":
-					cs.typeLine = i
+					if cs.typeLine < 0 { // the first "type" line counts
+						cs.typeLine = i
+					}
 				default:
 					cs.params[lk] = append(cs.params[lk], i)
 					cs.lastParam = i
@@ -333,8 +335,8 @@ func (p *plan) editState(sp stateSpan, b, e StateDef) error {
 			continue
 		}
 		if lines := sp.fields[ef[k].key]; len(lines) > 0 {
-			last := lines[len(lines)-1]
-			p.repl[last] = patchLine(idx.lines[last], ef[k].value)
+			first := lines[0] // the first line of a name counts
+			p.repl[first] = patchLine(idx.lines[first], ef[k].value)
 		} else {
 			added = append(added, p.gen(ef[k].key+" = "+ef[k].value+"\n"))
 		}
@@ -375,18 +377,6 @@ func (p *plan) editController(cs ctrlSpan, number int, b, e Controller) error {
 		return nil
 	}
 	idx := p.idx
-	for _, lines := range cs.params {
-		if len(lines) > 1 {
-			text, err := blockText(func(w io.Writer) error { return writeController(w, number, e) })
-			if err != nil {
-				return err
-			}
-			p.remove(cs.header, cs.end)
-			p.insert(cs.header, p.gen(text))
-			return nil
-		}
-	}
-
 	if b.Type != e.Type {
 		if cs.typeLine >= 0 {
 			p.repl[cs.typeLine] = patchLine(idx.lines[cs.typeLine], e.Type)
@@ -436,7 +426,9 @@ func (p *plan) editController(cs ctrlSpan, number int, b, e Controller) error {
 	}
 	for key := range b.Parameters {
 		if _, still := e.Parameters[key]; !still {
-			p.remove(cs.params[key][0], cs.params[key][0]+1)
+			for _, line := range cs.params[key] { // the lines Ikemen GO skips would count once the first is gone
+				p.remove(line, line+1)
+			}
 		}
 	}
 	sort.Strings(added)

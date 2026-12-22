@@ -788,14 +788,14 @@ func TestParse_StatedefHeaderOmittingCtrlAndAnim_LeavesThemOutOfWritten(t *testi
 	}
 }
 
-func TestParse_StatedefHeaderWrittenField_KeepsAnExpressionAndTheLastDuplicate(t *testing.T) {
-	src := "[Statedef 0]\nCtrl = 1\nctrl = ifelse(var(1), 1, 0)\nANIM = IfElse(life > 500, 0, 5)\n"
+func TestParse_StatedefHeaderWrittenField_KeepsAnExpressionAndTheFirstDuplicate(t *testing.T) {
+	src := "[Statedef 0]\nCtrl = 1\nctrl = ifelse(var(1), 1, 0)\nANIM = IfElse(life > 500, 0, 5)\nanim = 3\n"
 	states, err := Parse(strings.NewReader(src))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := states[0].Written["ctrl"]; got != "ifelse(var(1), 1, 0)" {
-		t.Errorf("Written[ctrl] = %q, want the last line", got)
+	if got := states[0].Written["ctrl"]; got != "1" {
+		t.Errorf("Written[ctrl] = %q, want the first line", got)
 	}
 	if got := states[0].Written["anim"]; got != "IfElse(life > 500, 0, 5)" {
 		t.Errorf("Written[anim] = %q (keys are lower-cased)", got)

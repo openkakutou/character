@@ -7,10 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-22
+
 ### Added
 - The width and height a character is made for (`[Info]` `localcoord`), as Ikemen GO reads them: `LocalCoordWidth` and `LocalCoordHeight`.
 
 ### Fixed
+- When a controller or a state writes the same setting twice, the first one counts, as in Ikemen GO; the last one did. This changes how 383 characters of the real collection are read: some of their moves will behave differently, as they do in Ikemen GO.
 - The name of a line ends where Ikemen GO ends it: `trigger1 time = 0` is `trigger1`, `anim := 9185` is `anim`, `var(19):=var(21)` is `var(19)`. 91 files of the real collection read differently, Koichi Hirose, Natsu and Mario first. A line Ikemen GO skips is skipped.
 - A line of any length is read in `.def`, `.cns`, `.cmd` and `.zss` files, as in Ikemen GO: over 64 KiB, the whole file used to fail.
 
@@ -393,7 +396,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `.sff` v1 sprites can now have their actual decoded pixel data resolved through the same public API as their palette, so a caller can get a sprite's real image, not just its dimensions; validated against real, unmodified MUGEN/Ikemen character files rather than only hand-built test data, which surfaced and fixed two long-standing decoding inaccuracies for real files — a sprite whose stored "linked sprite" reference points at itself or a later sprite now correctly falls back to its own image instead of misreading unrelated data, and a sprite's own color palette is now located correctly for every real file layout, not just the common case; a sprite with a corrupted or nonsensical declared size now falls back to a blank placeholder image instead of risking a crash
 - A character (name, animations, sprites, combat logic) can now be loaded directly in a web browser, no local Go installation required: tagging a new release automatically publishes a downloadable WebAssembly build of the library alongside the small glue file it needs to run
 
-[Unreleased]: https://github.com/openkakutou/character/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/openkakutou/character/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/openkakutou/character/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/openkakutou/character/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/openkakutou/character/compare/v0.31.1...v0.32.0
 [0.31.1]: https://github.com/openkakutou/character/compare/v0.31.0...v0.31.1

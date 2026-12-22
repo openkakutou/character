@@ -85,6 +85,8 @@ func Parse(r io.Reader) ([]StateDef, error) {
 	// reading is false from a line starting with "[" that is no header until
 	// the next header: the lines in between belong to no block.
 	reading := false
+	// names are the names the block being read already has, lower-cased.
+	var names []string
 
 	lineNumber := 0
 	for scanner.Scan() {
@@ -106,6 +108,7 @@ func Parse(r io.Reader) ([]StateDef, error) {
 				current = &states[len(states)-1]
 				currentCtrl = nil
 				reading = true
+				names = names[:0]
 				continue
 			}
 
@@ -113,6 +116,7 @@ func Parse(r io.Reader) ([]StateDef, error) {
 				current.Controllers = append(current.Controllers, Controller{})
 				currentCtrl = &current.Controllers[len(current.Controllers)-1]
 				reading = true
+				names = names[:0]
 				continue
 			}
 
@@ -137,12 +141,23 @@ func Parse(r io.Reader) ([]StateDef, error) {
 			continue
 		}
 
+		// Ikemen GO keeps the first line of a name of the block and skips the
+		// later ones; trigger lines add up instead (parseSection,
+		// compiler.go:6339-6350).
+		name := strings.ToLower(key)
+		if !strings.HasPrefix(name, "trigger") {
+			if slices.Contains(names, name) {
+				continue
+			}
+			names = append(names, name)
+		}
+
 		if currentCtrl != nil {
-			applyControllerField(currentCtrl, key, value)
+			applyControllerField(currentCtrl, name, value)
 			continue
 		}
 
-		if err := applyStatedefField(current, key, value); err != nil {
+		if err := applyStatedefField(current, name, value); err != nil {
 			return nil, fmt.Errorf("cns: line %d: %w", lineNumber, err)
 		}
 	}
@@ -157,25 +172,25 @@ func Parse(r io.Reader) ([]StateDef, error) {
 	return states, nil
 }
 
-// applyControllerField applies a single key=value line to a Controller
+// applyControllerField applies a single line, its name already lower-cased, to a Controller
 // being built: a "trigger..." key appends to Triggers, "type" sets Type,
 // and any other key becomes a lowercase-normalized Parameters entry. This
 // can never fail — Controller stores everything as unevaluated strings.
-func applyControllerField(c *Controller, key, value string) {
+func applyControllerField(c *Controller, name, value string) {
 	switch {
-	case strings.HasPrefix(strings.ToLower(key), "trigger"):
+	case strings.HasPrefix(name, "trigger"):
 		c.Triggers = append(c.Triggers, value)
 		if c.TriggerLines == nil {
 			c.TriggerLines = make([]TriggerLine, 0, 4) // most controllers have a few
 		}
-		addToTriggerGroup(c, strings.ToLower(key)[len("trigger"):], value)
-	case strings.EqualFold(key, "type"):
+		addToTriggerGroup(c, name[len("trigger"):], value)
+	case name == "type":
 		c.Type = value
 	default:
 		if c.Parameters == nil {
 			c.Parameters = make(map[string]string)
 		}
-		c.Parameters[strings.ToLower(key)] = value
+		c.Parameters[name] = value
 	}
 }
 
@@ -263,8 +278,7 @@ func truncateTriggerGroups(c *Controller) {
 // .vibe/decisions/023-statedef-numeric-header-fields-unevaluated-expression-escape-hatch.md
 // (numeric fields) and item 046 (boolean fields, extending the same
 // pattern).
-func applyStatedefField(s *StateDef, key, value string) error {
-	name := strings.ToLower(key)
+func applyStatedefField(s *StateDef, name, value string) error {
 	if writtenFields[name] {
 		if s.Written == nil {
 			s.Written = make(map[string]string)

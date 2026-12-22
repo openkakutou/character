@@ -118,12 +118,12 @@ func TestSerializeEdited_NewParameter_GoesAfterLastParameterLine(t *testing.T) {
 	}
 }
 
-func TestSerializeEdited_DuplicateParameterKey_RegeneratesOnlyThatController(t *testing.T) {
+func TestSerializeEdited_DuplicateParameterKey_PatchesTheFirstLineOnly(t *testing.T) {
 	src := "[Statedef 0]\ntype = S\n\n; keep me\n[State 0, a]\ntype = VelSet\ntrigger1 = 1\nx = 1\nx = 2 ; dup\n\n[State 0, b]\ntype = Null\ntrigger1 = 1 ; untouched\n"
 	got := editSerialize(t, src, func(d *Document) {
 		d.StateDefs[0].Controllers[0].Parameters["x"] = "9"
 	})
-	want := "[Statedef 0]\ntype = S\n\n; keep me\n[State 0]\ntype = VelSet\ntrigger1 = 1\nx = 9\n\n[State 0, b]\ntype = Null\ntrigger1 = 1 ; untouched\n"
+	want := "[Statedef 0]\ntype = S\n\n; keep me\n[State 0, a]\ntype = VelSet\ntrigger1 = 1\nx = 9\nx = 2 ; dup\n\n[State 0, b]\ntype = Null\ntrigger1 = 1 ; untouched\n"
 	if got != want {
 		t.Errorf("got:\n%q\nwant:\n%q", got, want)
 	}

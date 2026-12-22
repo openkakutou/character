@@ -150,7 +150,7 @@ type StateDef struct {
 	// Written holds every optional header field the Statedef writes
 	// (anim, ctrl, velset, poweradd, juggle, facep2, sprpriority and the
 	// three persist flags), keyed by lowercase name, with its raw source
-	// text; the last line wins on a duplicate. A field absent here was
+	// text; the first line wins on a duplicate. A field absent here was
 	// omitted: Ikemen GO then keeps the fighter's current value instead of
 	// applying a default (bytecode.go:5444-5512, commit 54d4148a), which the
 	// typed fields cannot tell apart from a written 0. nil when the header
