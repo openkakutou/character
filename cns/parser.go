@@ -355,13 +355,12 @@ func stripComment(line string) string {
 	return strings.TrimSpace(line)
 }
 
-// equalIndex returns where a "key = value" line splits: its first '=' outside
-// parentheses, as Ikemen GO's parseSection does (findTopLevelEqual,
-// src/compiler.go:6204-6222, commit 54d4148a), so that
-// "var(1+(var(2)>=1)) = 3" is a var assignment whose index is an expression.
-// Only parentheses count, a ')' with none open is ignored. A line with no
-// such '=' (a continuation line, which Ikemen GO skips) splits at its first
-// '=' as before; -1 when it has none.
+// equalIndex returns the index of the first '=' of line outside parentheses,
+// as Ikemen GO's parseSection finds it (findTopLevelEqual, src/compiler.go:
+// 6204-6222, commit 54d4148a), so that "var(1+(var(2)>=1)) = 3" is a var
+// assignment whose index is an expression. Only parentheses count, a ')' with
+// none open is ignored. It is -1 when there is none: Ikemen GO gives such a
+// line (a continuation line) no name and skips it.
 func equalIndex(line string) int {
 	open := 0
 	for i := 0; i < len(line); i++ {
@@ -373,28 +372,74 @@ func equalIndex(line string) int {
 				open--
 			}
 		case '=':
-			if open == 0 && i > 0 {
-				return i
-			}
 			if open == 0 {
-				return 0
+				return i
 			}
 		}
 	}
-	return strings.IndexByte(line, '=')
+	return -1
 }
 
-// parseKeyValueLine splits a "key = value" line at equalIndex, trimming
-// whitespace from both sides and removing a matching pair of surrounding
-// double quotes from the value. ok is false if line has no '=' or an empty
-// key.
+// parameterName returns the name of a line of a Statedef or a controller from
+// the trimmed text left of its '=', as parseSection reads it with
+// ignoreMostErrors on (compiler.go:6226-6340; system.go:175, only .zss turns it
+// off): var, fvar, sysvar, sysfvar and map keep their parenthesized index
+// (parseSpecialParamName) and whatever follows it is dropped, so "var(19):=1"
+// is var(19); any other left side holding a '(' gives no name and the line is
+// skipped; every other name ends at its first space or tab, so
+// "trigger1 time = 0" is trigger1. ok is false when there is no name.
+func parameterName(lhs string) (name string, ok bool) {
+	if name, ok := indexedParameterName(lhs); ok {
+		return name, true
+	}
+	if strings.Contains(lhs, "(") {
+		return "", false
+	}
+	if i := strings.IndexAny(lhs, " \t"); i >= 0 {
+		lhs = lhs[:i]
+	}
+	return lhs, lhs != ""
+}
+
+// indexedParameterName is parseSpecialParamName (compiler.go:6226-6275, with
+// ignoreMostErrors on): "var(1+1)" up to the parenthesis that closes the first
+// one, for the five names that take an expression as their index.
+func indexedParameterName(lhs string) (string, bool) {
+	open := strings.Index(lhs, "(")
+	if open <= 0 {
+		return "", false
+	}
+	switch strings.ToLower(strings.TrimSpace(lhs[:open])) {
+	case "var", "fvar", "sysvar", "sysfvar", "map":
+	default:
+		return "", false
+	}
+	depth := 0
+	for i := open; i < len(lhs); i++ {
+		switch lhs[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return strings.TrimSpace(lhs[:i+1]), true
+			}
+		}
+	}
+	return "", false
+}
+
+// parseKeyValueLine splits a "key = value" line at equalIndex, reads the key
+// with parameterName, trims whitespace from the value and removes a matching
+// pair of surrounding double quotes from it. ok is false if the line has no
+// name for Ikemen GO.
 func parseKeyValueLine(line string) (key, value string, ok bool) {
 	idx := equalIndex(line)
-	if idx == -1 {
+	if idx <= 0 {
 		return "", "", false
 	}
-	key = strings.TrimSpace(line[:idx])
-	if key == "" {
+	key, ok = parameterName(strings.TrimSpace(line[:idx]))
+	if !ok {
 		return "", "", false
 	}
 	value = unquote(strings.TrimSpace(line[idx+1:]))

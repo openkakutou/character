@@ -291,7 +291,7 @@ func stripComment(line string) string {
 }
 
 // parseKeyValueLine splits a "key = value" line on its first '=', trimming
-// whitespace from both sides and removing a matching pair of surrounding
+// whitespace from both sides, cutting the key at its first space and removing a matching pair of surrounding
 // double quotes from the value. ok is false if line has no '=' or an empty
 // key.
 func parseKeyValueLine(line string) (key, value string, ok bool) {
@@ -302,6 +302,11 @@ func parseKeyValueLine(line string) (key, value string, ok bool) {
 	key = strings.TrimSpace(line[:idx])
 	if key == "" {
 		return "", "", false
+	}
+	// Ikemen GO's ReadIniSection ends a name at its first space or tab
+	// (common.go:1075): "name x = y" is name = y.
+	if i := strings.IndexAny(key, " \t"); i >= 0 {
+		key = key[:i]
 	}
 	value = unquote(strings.TrimSpace(line[idx+1:]))
 	return key, value, true

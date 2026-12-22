@@ -29,6 +29,11 @@ type Character struct {
 	// ("" when absent).
 	MugenVersion  string `json:"mugenVersion,omitempty"`
 	IkemenVersion string `json:"ikemenVersion,omitempty"`
+	// LocalCoordWidth and LocalCoordHeight are the .def [Info] "localcoord",
+	// 320 by 240 when absent, as Ikemen GO reads it (see def.CharacterInfo): the
+	// space the sprites, positions and speeds are written in.
+	LocalCoordWidth  int `json:"localCoordWidth"`
+	LocalCoordHeight int `json:"localCoordHeight"`
 	// SpriteFile, AnimationFile, SoundFile, CommandFile, and ConstantsFile
 	// are the referenced file paths from the .def [Files] section, exactly
 	// as written there (see def.CharacterInfo). They are metadata only —

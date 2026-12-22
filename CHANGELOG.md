@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The width and height a character is made for (`[Info]` `localcoord`), as Ikemen GO reads them: `LocalCoordWidth` and `LocalCoordHeight`.
+
 ### Fixed
+- The name of a line ends where Ikemen GO ends it: `trigger1 time = 0` is `trigger1`, `anim := 9185` is `anim`, `var(19):=var(21)` is `var(19)`. 91 files of the real collection read differently, Koichi Hirose, Natsu and Mario first. A line Ikemen GO skips is skipped.
 - A line of any length is read in `.def`, `.cns`, `.cmd` and `.zss` files, as in Ikemen GO: over 64 KiB, the whole file used to fail.
 
 ## [0.33.0] - 2026-12-22

@@ -54,6 +54,7 @@ assert(typeof okResult.character === "string", "nominal load returns a character
 
 const character = JSON.parse(okResult.character ?? "null");
 assert(character?.name === "Smoke Test", `character name is "Smoke Test" (got: ${character?.name})`);
+assert(character?.localCoordWidth === 320 && character?.localCoordHeight === 240, `character localcoord defaults to 320x240 (got: ${character?.localCoordWidth}x${character?.localCoordHeight})`);
 assert(character?.author === "Someone", `character author is "Someone" (got: ${character?.author})`);
 assert(Array.isArray(character?.animations) && character.animations.length === 2, "character has 2 animations");
 assert(Array.isArray(character?.sprites) && character.sprites.length === 1, "character has 1 sprite group");

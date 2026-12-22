@@ -31,6 +31,18 @@ type CharacterInfo struct {
 	// choose MUGEN or Ikemen GO behaviours.
 	MugenVersion  string `json:"mugenVersion,omitempty"`
 	IkemenVersion string `json:"ikemenVersion,omitempty"`
+	// LocalCoordWidth and LocalCoordHeight are the space the character's
+	// sprites, positions and speeds are written in (.def [Info] "localcoord"),
+	// read as Ikemen GO reads it (src/char.go:4261, ReadI32 common.go:1102):
+	// 320 and 240 when the key is absent or empty, a value left out keeps its
+	// default, each value is read by Atoi (decimals are cut, text is 0), a
+	// third value is ignored and only the first "localcoord" line of the first
+	// [Info] counts. They are given as read, so 0 or less is possible: Ikemen
+	// GO scales the character by 320 / width, and a consumer must not divide by
+	// a width of 0. Read-only: Serialize and the edit path never write them,
+	// the line stays as written.
+	LocalCoordWidth  int `json:"localCoordWidth"`
+	LocalCoordHeight int `json:"localCoordHeight"`
 	// SpriteFile is the path to this character's sprite sheet (.sff) file
 	// (.def [Files] "sprite").
 	SpriteFile string `json:"spriteFile"`

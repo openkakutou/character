@@ -1,6 +1,7 @@
 package character
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -155,5 +156,21 @@ func TestSerializeDef_WithEdits_KeepsUnrelatedComment(t *testing.T) {
 	want := "; my note\n[Info]\nname = Test\nauthor = You\n"
 	if string(out) != want {
 		t.Fatalf("got:\n%q\nwant:\n%q", out, want)
+	}
+}
+
+func TestSerializeDef_LocalcoordSentBackChanged_LeavesTheLineAsWritten(t *testing.T) {
+	original := []byte("[Info]\nname = \"a\"\nlocalcoord = 854, 480 ; hd\n")
+	info, err := def.Parse(bytes.NewReader(original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.LocalCoordWidth != 854 || info.LocalCoordHeight != 480 {
+		t.Fatalf("parsed localcoord = %dx%d; want 854x480", info.LocalCoordWidth, info.LocalCoordHeight)
+	}
+	info.LocalCoordWidth, info.LocalCoordHeight = 0, 0 // an editor that does not know the field
+	got, err := SerializeDef(original, info)
+	if err != nil || !bytes.Equal(got, original) {
+		t.Errorf("SerializeDef = %q, %v; want the original bytes", got, err)
 	}
 }

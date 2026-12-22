@@ -40,15 +40,6 @@ func TestParseSplitsAKeyWithSpacesAndUppercaseAroundTheEqual(t *testing.T) {
 	}
 }
 
-func TestParseKeepsTheFirstEqualForALineWithNoEqualOutsideParentheses(t *testing.T) {
-	// A continuation line of a multi-line expression: Ikemen GO gives it no
-	// name and skips it; the library keeps splitting at the first '='.
-	ctrl := parseOneController(t, "ifelse(anim=300021,(animelemno(0)),1)\n")
-	if ctrl.Parameters["ifelse(anim"] != "300021,(animelemno(0)),1)" {
-		t.Errorf("Parameters = %q; want the line split at its first '='", ctrl.Parameters)
-	}
-}
-
 func TestParseReadsATriggerWithAComparisonAfterTheKey(t *testing.T) {
 	ctrl := parseOneController(t, "trigger2 = var(1)>=2\n")
 	if len(ctrl.TriggerGroups) != 2 || ctrl.TriggerGroups[1][0] != "var(1)>=2" {

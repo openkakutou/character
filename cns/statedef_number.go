@@ -1,9 +1,10 @@
 package cns
 
 import (
-	"math"
 	"strings"
 	"unicode"
+
+	"github.com/openkakutou/character/internal/ikemen"
 )
 
 // parseStatedefNumber reads the state number of a "[Statedef ...]" header
@@ -49,18 +50,18 @@ func parseStatedefNumber(line string) (number int, raw string, start, end int) {
 		if next == "1" {
 			return -10, rest[ts:ne], base + ts, base + ne
 		}
-		return atoi("+" + next), rest[ts:ne], base + ts, base + ne
+		return ikemen.Atoi("+" + next), rest[ts:ne], base + ts, base + ne
 	case tok == "-":
 		if r.pos < len(r.s) && r.s[r.pos] >= '0' && r.s[r.pos] <= '9' {
 			next, _, ne := r.next()
 			ne = min(ne, limit)
-			return atoi("-" + next), "", base + ts, base + ne
+			return ikemen.Atoi("-" + next), "", base + ts, base + ne
 		}
 		return 0, "-", base + ts, base + te
 	case tok == "" || tok == "]":
 		return 0, "", base + limit, base + limit
 	case tok[0] >= '0' && tok[0] <= '9':
-		return atoi(tok), "", base + ts, base + te
+		return ikemen.Atoi(tok), "", base + ts, base + te
 	}
 	return 0, rest[ts:te], base + ts, base + te
 }
@@ -80,41 +81,6 @@ func (s StateDef) ConstantName() (string, bool) {
 	r.next()
 	name, _, _ := r.next()
 	return strings.ToLower(name), true
-}
-
-// atoi is Ikemen GO's Atoi (src/common.go:191-225): an optional sign, then
-// digits up to the first other character, clamped to the int32 range.
-func atoi(s string) int {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return 0
-	}
-	digits := s
-	negative := s[0] == '-'
-	if s[0] == '-' || s[0] == '+' {
-		digits = s[1:]
-	}
-	limit := int64(math.MaxInt32)
-	if negative {
-		limit++
-	}
-	var n int64
-	for i := 0; i < len(digits); i++ {
-		if digits[i] < '0' || digits[i] > '9' {
-			break
-		}
-		n = n*10 + int64(digits[i]-'0')
-		if n > limit {
-			if negative {
-				return math.MinInt32
-			}
-			return math.MaxInt32
-		}
-	}
-	if negative {
-		n = -n
-	}
-	return int(n)
 }
 
 // specialSymbols ends a word token (compiler.go:11).

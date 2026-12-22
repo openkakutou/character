@@ -16,3 +16,13 @@ func TestParseReadsALineOver64KiB(t *testing.T) {
 		t.Errorf("info: name %q, cns %d bytes, sprite %q; want Kung, 70000 bytes, k.sff", info.Name, len(info.ConstantsFile), info.SpriteFile)
 	}
 }
+
+func TestParseReadsAKeyUpToItsFirstSpace(t *testing.T) {
+	info, err := Parse(strings.NewReader("[Info]\nname x = \"Kung\"\n[Files]\ncns y = k.cns\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Name != "Kung" || info.ConstantsFile != "k.cns" {
+		t.Errorf("info = %+v; want name Kung and cns k.cns (ReadIniSection ends a name at its first space)", info)
+	}
+}

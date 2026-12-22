@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/openkakutou/character/internal/ikemen"
 	"github.com/openkakutou/character/internal/textbom"
 )
 
@@ -36,6 +37,31 @@ func stateFileNumber(key string, seen map[string]bool) (number int, first bool) 
 		number, _ = strconv.Atoi(m[1])
 	}
 	return number, true
+}
+
+// Ikemen GO's localcoord before a .def sets it (src/char.go:3508).
+const (
+	defaultLocalCoordWidth  = 320
+	defaultLocalCoordHeight = 240
+)
+
+// readLocalCoord reads a "localcoord" value as ReadI32 does (src/common.go:
+// 1102-1116): split on commas, the first two parts that are not empty set the
+// width and the height through Atoi, the others are ignored. An empty value
+// sets nothing; value has already lost its quotes and comment.
+func readLocalCoord(info *CharacterInfo, value string) {
+	for i, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		switch i {
+		case 0:
+			info.LocalCoordWidth = ikemen.Atoi(part)
+		case 1:
+			info.LocalCoordHeight = ikemen.Atoi(part)
+		}
+	}
 }
 
 // firstOfKey reports whether this is the first occurrence of a key the
@@ -78,7 +104,7 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 	}
 	scanner := textbom.Lines(text)
 
-	var info CharacterInfo
+	info := CharacterInfo{LocalCoordWidth: defaultLocalCoordWidth, LocalCoordHeight: defaultLocalCoordHeight}
 	var currentSection string
 
 	type paletteEntry struct {
@@ -148,6 +174,8 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 				info.MugenVersion = value
 			case "ikemenversion":
 				info.IkemenVersion = value
+			case "localcoord":
+				readLocalCoord(&info, value)
 			}
 		case "files":
 			if !stateFileKeyPattern.MatchString(key) && !firstOfKey(seenKeys, currentSection, key) {
@@ -257,7 +285,7 @@ func stripComment(line string) string {
 }
 
 // parseKeyValueLine splits a "key = value" line on its first '=', trimming
-// whitespace from both sides and removing a matching pair of surrounding
+// whitespace from both sides, cutting the key at its first space and removing a matching pair of surrounding
 // double quotes from the value. ok is false if line has no '=' or an empty
 // key.
 func parseKeyValueLine(line string) (key, value string, ok bool) {
@@ -268,6 +296,11 @@ func parseKeyValueLine(line string) (key, value string, ok bool) {
 	key = strings.TrimSpace(line[:idx])
 	if key == "" {
 		return "", "", false
+	}
+	// Ikemen GO's ReadIniSection ends a name at its first space or tab
+	// (common.go:1075): "name x = y" is name = y.
+	if i := strings.IndexAny(key, " \t"); i >= 0 {
+		key = key[:i]
 	}
 	value = unquote(strings.TrimSpace(line[idx+1:]))
 	return key, value, true
