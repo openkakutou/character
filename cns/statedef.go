@@ -150,6 +150,31 @@ type StateDef struct {
 	Controllers []Controller `json:"controllers"`
 }
 
+// TriggerLine is one "triggerall" or "trigger<N>" line of a controller.
+//
+// Ikemen GO reads the lines of a block one by one (src/compiler.go:7350-7410,
+// commit 54d4148a). A "trigger<N>" line (N > 1) read while some group below N
+// has no line yet has its compile error ignored and is then not kept, and it
+// does not fill its number; the same error in a line read once every lower
+// group has a line refuses the character, as does any error in a triggerall or
+// trigger1 line and any empty line (whatever its place). Groups from the first
+// number with no kept line on are never evaluated.
+//
+// LowerGroupMissing tells whether the line is read while a lower group is
+// missing, taking every earlier line as read. It is exact unless an earlier
+// line was itself ignored: such a line does not fill its group, so a consumer
+// that compiles the lines must replay them in order from Group, keeping the
+// groups of the lines that compiled, instead of trusting the flag.
+type TriggerLine struct {
+	// Group is 0 for a triggerall line, N for a trigger<N> line.
+	Group int `json:"group"`
+	// Text is the expression, verbatim and unevaluated; empty for a line
+	// with nothing after the "=".
+	Text string `json:"text"`
+	// LowerGroupMissing is false for triggerall and trigger1 lines.
+	LowerGroupMissing bool `json:"lowerGroupMissing"`
+}
+
 // Controller is a .cns [State N] block: a single state controller, stored
 // as unevaluated data rather than resolved or type-checked. A controller's
 // effect (e.g. which state to transition to for a "ChangeState" controller)
@@ -180,6 +205,14 @@ type Controller struct {
 	// parseTriggerNumber rejects (trigger0, trigger01, triggerx) is in no
 	// group. Read-only: Serialize and the edit path write from Triggers.
 	TriggerGroups [][]string `json:"triggerGroups"`
+	// TriggerLines holds every "triggerall" and "trigger<N>" line of the
+	// block in file order, the order TriggerAll and TriggerGroups lose, and
+	// including the lines of the groups TriggerGroups stops before (those
+	// after the first missing number). A name Ikemen GO's parseTriggerNumber
+	// rejects is not in it. Read-only, like TriggerAll and TriggerGroups:
+	// Serialize and the edit path write from Triggers, and an edit that sends
+	// it back changed, emptied or missing changes nothing. See TriggerLine.
+	TriggerLines []TriggerLine `json:"triggerLines"`
 	// Parameters are this controller's remaining key/value parameters
 	// (every non-trigger line of the block), verbatim and unevaluated,
 	// keyed by parameter name.

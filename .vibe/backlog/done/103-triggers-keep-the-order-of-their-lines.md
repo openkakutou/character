@@ -1,5 +1,5 @@
 ---
-status: in_progress
+status: done
 depends_on: []
 ---
 # The triggers of a controller keep the order of their lines
@@ -9,5 +9,8 @@ Ikemen GO ignores an error in a trigger read while a lower-numbered one is still
 🔒 MUST: MUGEN 1.0/1.1 and Ikemen GO, verified against Ikemen GO (roadmap decision 038).
 
 ## Acceptance Criteria
-- [ ] A consumer can tell, for each trigger line, whether Ikemen GO reads it while a lower-numbered group is missing
-- [ ] The exported API is not broken, and saving is unchanged
+- [x] A consumer can tell, for each trigger line, whether Ikemen GO reads it while a lower-numbered group is missing
+- [x] The exported API is not broken, and saving is unchanged
+
+## Result
+`Controller.TriggerLines` lists every trigger line in file order, the ones `TriggerGroups` leaves out included, with `LowerGroupMissing`. The flag is exact as long as no earlier line was ignored for an error; otherwise the lines are replayed in order (documented on the type). 1262 lines of 231 files of the collection are read while a lower group is missing.

@@ -230,11 +230,11 @@ func (p *plan) gen(text string) string {
 func patchLine(raw, val string) string {
 	content := strings.TrimRight(raw, "\r\n")
 	term := raw[len(content):]
-	eq := strings.IndexByte(content, '=')
 	end := len(content)
 	if semi := strings.IndexByte(content, ';'); semi >= 0 {
 		end = semi
 	}
+	eq := equalIndex(content[:end])
 	vs := eq + 1
 	for vs < end && (content[vs] == ' ' || content[vs] == '\t') {
 		vs++

@@ -81,6 +81,7 @@ func TestSerialize_RoundTripsThroughParse_ProducesEquivalentStateDefs(t *testing
 					// Serialize writes Triggers as trigger1, trigger2, ...,
 					// so they reparse as one group each (item 080).
 					TriggerGroups: [][]string{{`Command = "holdback"`}, {"StateType = S"}},
+					TriggerLines:  []TriggerLine{{Group: 1, Text: `Command = "holdback"`}, {Group: 2, Text: "StateType = S"}},
 					Parameters: map[string]string{
 						"value": "10",
 						"ctrl":  "0",

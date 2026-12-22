@@ -426,3 +426,14 @@ func TestParse_CommandWithDefaultsSpellings_IgnoresThem(t *testing.T) {
 		t.Errorf("Commands = %+v, want %+v", got.Commands, want)
 	}
 }
+
+func TestParse_VarAssignmentWithAnExpressionIndexInTheStatePart_IsSplitOutsideParentheses(t *testing.T) {
+	src := "[Statedef -1]\n[State -1, x]\ntype = VarSet\ntrigger1 = 1\nvar(42+(var(42)>=1))=(enemynear,stateno)\n"
+	file, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := file.States[0].Controllers[0].Parameters["var(42+(var(42)>=1))"]; got != "(enemynear,stateno)" {
+		t.Errorf("Parameters = %q; want the var assignment under its full key", file.States[0].Controllers[0].Parameters)
+	}
+}

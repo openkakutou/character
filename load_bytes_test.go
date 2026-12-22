@@ -158,8 +158,8 @@ type = Null
 	if !strings.Contains(out, `"controllers":[]`) {
 		t.Errorf("expected state's controllers to marshal as an empty array, got: %s", out)
 	}
-	if !strings.Contains(out, `"triggers":[],"triggerAll":[],"triggerGroups":[]`) {
-		t.Errorf("expected an untriggered controller's triggers/triggerAll/triggerGroups to marshal as empty arrays, got: %s", out)
+	if !strings.Contains(out, `"triggers":[],"triggerAll":[],"triggerGroups":[],"triggerLines":[]`) {
+		t.Errorf("expected an untriggered controller's triggers/triggerAll/triggerGroups/triggerLines to marshal as empty arrays, got: %s", out)
 	}
 	if !strings.Contains(out, `"stateFiles":[]`) {
 		t.Errorf("expected stateFiles to marshal as an empty array, got: %s", out)

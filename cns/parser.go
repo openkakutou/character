@@ -203,6 +203,7 @@ func applyControllerField(c *Controller, key, value string) {
 func addToTriggerGroup(c *Controller, suffix, value string) {
 	if suffix == "all" {
 		c.TriggerAll = append(c.TriggerAll, value)
+		c.TriggerLines = append(c.TriggerLines, TriggerLine{Text: value})
 		return
 	}
 	if suffix == "" || suffix[0] == '0' {
@@ -217,10 +218,27 @@ func addToTriggerGroup(c *Controller, suffix, value string) {
 	if err != nil || n > 65536 {
 		return
 	}
+	c.TriggerLines = append(c.TriggerLines, TriggerLine{Group: n, Text: value, LowerGroupMissing: lowerGroupMissing(c.TriggerLines, n)})
 	for len(c.TriggerGroups) < n {
 		c.TriggerGroups = append(c.TriggerGroups, nil)
 	}
 	c.TriggerGroups[n-1] = append(c.TriggerGroups[n-1], value)
+}
+
+// lowerGroupMissing reports whether some group below n has no line in lines,
+// which is what Ikemen GO checks when it reads a trigger<n> line
+// (compiler.go:7350-7383).
+func lowerGroupMissing(lines []TriggerLine, n int) bool {
+	seen := make(map[int]bool, len(lines))
+	for _, line := range lines {
+		seen[line.Group] = true
+	}
+	for g := 1; g < n; g++ {
+		if !seen[g] {
+			return true
+		}
+	}
+	return false
 }
 
 // truncateTriggerGroups drops every group from the first missing number on:
@@ -339,12 +357,41 @@ func stripComment(line string) string {
 	return strings.TrimSpace(line)
 }
 
-// parseKeyValueLine splits a "key = value" line on its first '=', trimming
+// equalIndex returns where a "key = value" line splits: its first '=' outside
+// parentheses, as Ikemen GO's parseSection does (findTopLevelEqual,
+// src/compiler.go:6204-6222, commit 54d4148a), so that
+// "var(1+(var(2)>=1)) = 3" is a var assignment whose index is an expression.
+// Only parentheses count, a ')' with none open is ignored. A line with no
+// such '=' (a continuation line, which Ikemen GO skips) splits at its first
+// '=' as before; -1 when it has none.
+func equalIndex(line string) int {
+	open := 0
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '(':
+			open++
+		case ')':
+			if open > 0 {
+				open--
+			}
+		case '=':
+			if open == 0 && i > 0 {
+				return i
+			}
+			if open == 0 {
+				return 0
+			}
+		}
+	}
+	return strings.IndexByte(line, '=')
+}
+
+// parseKeyValueLine splits a "key = value" line at equalIndex, trimming
 // whitespace from both sides and removing a matching pair of surrounding
 // double quotes from the value. ok is false if line has no '=' or an empty
 // key.
 func parseKeyValueLine(line string) (key, value string, ok bool) {
-	idx := strings.IndexByte(line, '=')
+	idx := equalIndex(line)
 	if idx == -1 {
 		return "", "", false
 	}

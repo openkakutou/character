@@ -259,6 +259,9 @@ func normalizeStateDefForJSON(s *cns.StateDef) {
 		if s.Controllers[i].TriggerGroups == nil {
 			s.Controllers[i].TriggerGroups = [][]string{}
 		}
+		if s.Controllers[i].TriggerLines == nil {
+			s.Controllers[i].TriggerLines = []cns.TriggerLine{}
+		}
 		if s.Controllers[i].Parameters == nil {
 			s.Controllers[i].Parameters = map[string]string{}
 		}
