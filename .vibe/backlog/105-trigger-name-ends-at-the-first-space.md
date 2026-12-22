@@ -1,5 +1,5 @@
 ---
-status: todo
+status: in_progress
 depends_on: []
 ---
 # The name of a trigger line ends at its first space
