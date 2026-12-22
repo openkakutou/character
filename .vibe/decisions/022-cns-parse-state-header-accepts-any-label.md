@@ -1,6 +1,6 @@
 ---
 date: 2026-08-09
-status: accepted
+status: superseded by 038
 supersedes: 012
 ---
 # cns.Parse accepts any [State ...] header content, not just a numeric state number

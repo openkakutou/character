@@ -1,5 +1,5 @@
 ---
-status: in_progress
+status: done
 depends_on: []
 ---
 # State headers that do not end with a bracket
@@ -11,6 +11,6 @@ In the `ikemen-quick-versus` collection, 121 such headers in 105 folders (`.cns`
 🔒 MUST: MUGEN 1.0/1.1 and Ikemen GO, verified against Ikemen GO (roadmap decision 038).
 
 ## Acceptance Criteria
-- [ ] A state or controller header is recognized exactly when Ikemen GO recognizes it, in `.cns`, `.st` and the state part of `.cmd`; what follows a line that is not one is skipped as Ikemen GO skips it
-- [ ] Nothing is lost on saving: an unedited file stays identical byte for byte, and an edited one keeps the skipped lines
-- [ ] The two characters above load without the skipped controllers
+- [x] A state or controller header is recognized exactly when Ikemen GO recognizes it, in `.cns`, `.st` and the state part of `.cmd`; what follows a line that is not one is skipped as Ikemen GO skips it
+- [x] Nothing is lost on saving: an unedited file stays identical byte for byte, and an edited one keeps the skipped lines
+- [x] The two characters above load without the skipped controllers

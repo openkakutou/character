@@ -23,22 +23,12 @@ import (
 // immediately followed by whitespace, "]", or end of line, so a bare
 // "[Command" with nothing else on the line is still recognized as an
 // attempt rather than being left for cns.Parse's own (now silently
-// tolerant, see backlog item 053) unrelated-content handling. Mirrors
-// cns.statedefAttemptPattern/stateAttemptPattern (see
-// .vibe/decisions/012-cns-parse-header-detection-strategy.md in this
-// repo's history for the pattern this follows).
+// tolerant, see backlog item 053) unrelated-content handling. The command
+// sections are read by Ikemen GO's ReadIniSection
+// (common.go:1054-1069), which takes a section name from a line ending with
+// "]" like the state headers do (backlog item 098); this package keeps
+// reporting the unclosed attempt instead of skipping it.
 var commandSectionAttemptPattern = regexp.MustCompile(`(?i)^\[\s*(remap|defaults|command)(\s|\]|$)`)
-
-// statedefHeaderAttemptPattern and stateHeaderAttemptPattern recognize an
-// attempted "[Statedef ...]"/"[State ...]" header the same way cns
-// package's own unexported statedefAttemptPattern/stateAttemptPattern do
-// (matching even without a closing "]", so a real-world missing-bracket
-// typo is still recognized) — duplicated here rather than exported from
-// cns, since this is the minimum needed to detect whether a .cmd file
-// declares its own "[Statedef -1]" header at all; see
-// ensureImplicitStatedef.
-var statedefHeaderAttemptPattern = regexp.MustCompile(`(?i)^\[\s*statedef(\s|\]|$)`)
-var stateHeaderAttemptPattern = regexp.MustCompile(`(?i)^\[\s*state(\s|\]|$)`)
 
 // Parse reads MUGEN/Ikemen GO .cmd input-command text from r and returns the
 // CommandFile it describes.
@@ -68,9 +58,9 @@ var stateHeaderAttemptPattern = regexp.MustCompile(`(?i)^\[\s*state(\s|\]|$)`)
 // A bracket line missing its closing "]" that looks like an attempt at this
 // package's own "[Remap]"/"[Defaults]"/"[Command]" header returns a
 // descriptive, line-numbered error; any other bracket line missing "]"
-// (including a "[State ...]" header — a real-world .cmd authoring typo,
-// see backlog item 042's .cns equivalent) is left for cns.Parse's own
-// recovery and is not treated as an error here. A content line inside a
+// (including a "[State ...]" header, which Ikemen GO skips when it lacks its
+// "]", see backlog item 098) is left for cns.Parse and is not treated as an
+// error here. A content line inside a
 // known section that isn't a valid "key=value" pair is ignored rather than
 // erroring, the same tolerance def.Parse/cns.Parse already apply. Comment
 // lines (';', whole-line or trailing) are ignored. An empty input returns a
@@ -125,10 +115,10 @@ func ensureImplicitStatedef(source []byte) ([]byte, bool) {
 		if line == "" {
 			continue
 		}
-		if statedefHeaderAttemptPattern.MatchString(line) {
+		if cns.IsStatedefHeader(line) {
 			return source, false
 		}
-		if stateHeaderAttemptPattern.MatchString(line) {
+		if cns.IsStateHeader(line) {
 			injectBeforeLine = lineNumber
 			break
 		}
@@ -157,7 +147,7 @@ func ensureImplicitStatedef(source []byte) ([]byte, bool) {
 func parseRealStates(source []byte) ([]cns.StateDef, error) {
 	lines := strings.SplitAfter(string(source), "\n")
 	for i, l := range lines {
-		if !statedefHeaderAttemptPattern.MatchString(stripComment(l)) {
+		if !cns.IsStatedefHeader(l) {
 			continue
 		}
 		states, err := cns.Parse(strings.NewReader(strings.Join(lines[i:], "")))
@@ -195,7 +185,7 @@ func parseSections(r io.Reader) (CommandFile, error) {
 				}
 				// Not an attempt at one of this package's own headers
 				// (e.g. a "[State ...]" header missing its closing "]") —
-				// left for cns.Parse to recover or error on separately.
+				// left for cns.Parse, which skips it.
 				currentSection = ""
 				currentCommand = nil
 				continue

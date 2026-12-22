@@ -89,24 +89,18 @@ const (
 	kindOther
 )
 
+// classify tells what a line is for the index: a Statedef header, a State
+// header, any other closed bracket line (which ends the state), or none of
+// these. A line starting with "[" that is no closed header is kindNone like
+// any content line: Ikemen GO skips it and the lines after it (see Parse).
 func classify(raw string) int {
 	s := stripComment(raw)
-	if !strings.HasPrefix(s, "[") {
-		return kindNone
-	}
-	if !strings.HasSuffix(s, "]") {
-		rec, ok := recoverMissingClosingBracket(s)
-		if !ok {
-			return kindOther
-		}
-		s = rec
-	}
 	switch {
-	case statedefHeaderPattern.MatchString(s):
+	case !strings.HasPrefix(s, "[") || !strings.HasSuffix(s, "]"):
+		return kindNone
+	case IsStatedefHeader(s):
 		return kindStatedef
-	case statedefAttemptPattern.MatchString(s):
-		return kindOther
-	case stateHeaderPattern.MatchString(s):
+	case IsStateHeader(s):
 		return kindState
 	}
 	return kindOther
@@ -141,12 +135,28 @@ func indexSource(src []byte) *sourceIndex {
 		return i
 	}
 
+	// bodyEnd is where the lines of the block starting at header h stop
+	// being read: the next closed bracket line's trivia, or the trivia of
+	// the first line in between that starts with "[" without being a header
+	// (it and what follows it up to that bracket line are skipped by Ikemen
+	// GO, so no key line there belongs to the block, and an edit leaves them
+	// where they are).
+	bodyEnd := func(h, end int) int {
+		for i := h + 1; i < end; i++ {
+			if strings.HasPrefix(stripComment(idx.lines[i]), "[") {
+				return trivia(i)
+			}
+		}
+		return end
+	}
+
 	inState := false
 	for b, h := range brackets {
 		end := len(idx.lines)
 		if b+1 < len(brackets) {
 			end = trivia(brackets[b+1])
 		}
+		end = bodyEnd(h, end)
 		switch kinds[h] {
 		case kindStatedef:
 			idx.states = append(idx.states, stateSpan{trivia: trivia(h), header: h, hdrEnd: end, end: end,

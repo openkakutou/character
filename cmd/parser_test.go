@@ -207,8 +207,8 @@ name = "a"
 // authoring pattern (the same typo backlog item 042 documented for .cns,
 // since a .cmd file's "[Statedef -1]" block shares the exact same syntax)
 // — it must not be misreported as a malformed [Command]/[Defaults]/[Remap]
-// attempt; cns.Parse (delegated to for the States field) already recovers
-// it on its own.
+// attempt; cns.Parse (delegated to for the States field) skips it as Ikemen
+// GO does (backlog item 098).
 func TestParse_StateHeaderMissingClosingBracket_DoesNotErrorInSectionScan(t *testing.T) {
 	src := `[Statedef -1]
 
@@ -221,8 +221,8 @@ trigger1 = command = "holdback"
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(file.States) != 1 || len(file.States[0].Controllers) != 1 {
-		t.Fatalf("expected the recovered [State ...] block to still be parsed via cns.Parse, got %+v", file.States)
+	if len(file.States) != 1 || len(file.States[0].Controllers) != 0 {
+		t.Fatalf("expected the unclosed [State ...] block to be skipped by cns.Parse, got %+v", file.States)
 	}
 }
 

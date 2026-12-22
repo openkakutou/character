@@ -320,7 +320,7 @@ func TestLoadBytes_MalformedSffBytes_ReturnsError(t *testing.T) {
 func TestLoadBytes_MalformedCnsBytes_ReturnsError(t *testing.T) {
 	defBytes, airBytes, sffBytes, _ := fixtureCharacterBytes(t)
 
-	_, err := LoadBytes(defBytes, airBytes, sffBytes, []byte("[Statedef\ntype = S\n"), nil, nil, nil, nil)
+	_, err := LoadBytes(defBytes, airBytes, sffBytes, []byte("[Statedef abc]\ntype = S\n"), nil, nil, nil, nil)
 	if err == nil {
 		t.Fatal("expected an error for malformed .cns bytes, got nil")
 	}

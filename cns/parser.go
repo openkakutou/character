@@ -11,81 +11,83 @@ import (
 	"strings"
 )
 
-// statedefHeaderPattern matches a "[Statedef N]" line, capturing the state
-// number. Whatever follows the number is ignored, as Ikemen GO reads the
-// number with Atoi, which stops at the first non-digit (scanStateDef,
-// compiler.go:7759-7792, commit 54d4148a): "[Statedef 0, Standing]",
-// "[Statedef 1051 - Throw]" and "[Statedef 20005<Shift-JIS label>]" are
-// states 0, 1051 and 20005.
-var statedefHeaderPattern = regexp.MustCompile(`(?i)^\[\s*statedef\s+(-?\d+)[^\]]*\]$`)
+// statedefNumberPattern reads the state number that follows "[Statedef " in a
+// header IsStatedefHeader accepted. Whatever follows the number is ignored,
+// as Ikemen GO reads the number with Atoi, which stops at the first
+// non-digit (scanStateDef, compiler.go:7759-7792, commit 54d4148a):
+// "[Statedef 0, Standing]", "[Statedef 1051 - Throw]" and
+// "[Statedef 20005<Shift-JIS label>]" are states 0, 1051 and 20005.
+var statedefNumberPattern = regexp.MustCompile(`^\s*(-?\d+)`)
 
-// statedefAttemptPattern recognizes any bracket line that starts with the
-// "statedef" keyword, whether or not it goes on to match
-// statedefHeaderPattern — used to tell a malformed Statedef header apart
-// from a genuinely unrelated section. The keyword must be immediately
-// followed by whitespace, "]", or end of line (not just whitespace/"]") so
-// a bare "[Statedef" with nothing else on the line — a typo missing both
-// its state number and closing bracket — is still recognized as an attempt
-// rather than falling through to the "genuinely unrelated" tolerance. See
-// .vibe/decisions/012-cns-parse-header-detection-strategy.md.
-var statedefAttemptPattern = regexp.MustCompile(`(?i)^\[\s*statedef(\s|\]|$)`)
+// headerText returns a line the way Ikemen GO reads it before looking for a
+// header: its ";" comment cut, outer spaces trimmed, lower-cased.
+func headerText(line string) string {
+	return strings.ToLower(stripComment(line))
+}
 
-// stateHeaderPattern matches any "[State ...]" line — a numbered
-// "[State N]"/"[State N, label]" header, or a bare label with no number at
-// all (e.g. "[State removeexplod]"), which real MUGEN/Ikemen engines accept
-// and treat identically. The content is never captured: it is not stored on
-// Controller (see cns.Controller) and has no effect other than marking the
-// start of a controller block attached to whichever Statedef is currently
-// open. It never fires on a "[Statedef ...]" line: "statedef" has no space
-// (or "]") right after "state", so it fails the (\s|\]) requirement below.
-// See .vibe/decisions/022-cns-parse-state-header-accepts-any-label.md.
-var stateHeaderPattern = regexp.MustCompile(`(?i)^\[\s*state(\s.*)?\]$`)
+// IsStatedefHeader reports whether line is a "[Statedef ...]" header as
+// Ikemen GO's stateCompileCNS takes it (compiler.go:7232-7239, commit
+// 54d4148a): once its comment and outer spaces are cut and it is
+// lower-cased, the line starts with "[", ends with "]", and has "statedef "
+// (with its single space) right after the bracket. A line that misses the
+// closing "]" ("[Statedef 5, label"), has text after it ("[Statedef 5]yy"),
+// a space inside the bracket ("[ Statedef 5]") or no space after the word
+// ("[Statedef]") starts no state, and a "]" inside the comment closes nothing.
+func IsStatedefHeader(line string) bool {
+	text := headerText(line)
+	return len(text) >= 11 && text[0] == '[' && text[len(text)-1] == ']' && text[1:10] == "statedef "
+}
 
-// stateAttemptPattern recognizes any bracket line that starts with the
-// "state" keyword (but not "statedef" — see stateHeaderPattern's own note),
-// whether or not it goes on to match stateHeaderPattern. Used only to detect
-// a "[State ...]" header missing its closing "]" (see
-// recoverMissingClosingBracket) — unlike statedefAttemptPattern, it plays no
-// role in error reporting once a header has a closing bracket, since
-// stateHeaderPattern already accepts any bracketed content after "state".
-// Mirrors statedefAttemptPattern's end-of-line allowance for a bare
-// "[State" with nothing else on the line.
-var stateAttemptPattern = regexp.MustCompile(`(?i)^\[\s*state(\s|\]|$)`)
+// IsStateHeader reports whether line is a "[State ...]" controller header as
+// Ikemen GO's stateCompileCNS takes it (compiler.go:7280-7290, commit
+// 54d4148a): like IsStatedefHeader, with "state " (and its single space)
+// right after the bracket. The label after it is free: "[State 1, a]",
+// "[State removeexplod]". A closed line that is neither a Statedef nor a
+// State header ("[Data]", "[State]", "[ State 1]") ends the state it is in.
+func IsStateHeader(line string) bool {
+	text := headerText(line)
+	return len(text) >= 7 && text[0] == '[' && text[len(text)-1] == ']' && text[1:7] == "state "
+}
 
 // Parse reads .cns text from r and returns the StateDefs ("[Statedef N]"
 // blocks) it describes, in file order, each carrying its state controllers
 // ("[State N]" blocks) in file order.
 //
+// Headers are recognized as Ikemen GO's stateCompileCNS recognizes them (see
+// IsStatedefHeader and IsStateHeader), and the lines around them are read as
+// it reads them (compiler.go:7217-7420 and parseSection, 6201-6380, commit
+// 54d4148a):
+//   - Outside a Statedef, every line is skipped until the next Statedef
+//     header.
+//   - Inside one, a closed bracket line that is not a "[State ...]" header
+//     ("[Data]", "[Statedef 0]") ends it.
+//   - A line starting with "[" that is no header, because it does not end
+//     with "]" ("[State 2, b", "[Statedef 5, label") or because of a
+//     "]" only in its comment, ends the block being read but not the
+//     Statedef: its lines up to the next closed bracket line are skipped,
+//     and a controller header after them still belongs to the Statedef
+//     before.
+//
 // Trigger keys ("trigger1", "trigger2", ..., "triggerall", matched by a
 // "trigger" prefix) are collected into a Controller's Triggers in file
 // order rather than evaluated; the "type" key sets Controller.Type; every
 // other key becomes a Parameters entry, normalized to lowercase for
-// predictable lookup. A bracket section that is neither a valid
-// "[Statedef N]" nor "[State N]" header is skipped without validating its
-// content, matching def.Parse's tolerance for sections outside this
-// package's scope — but a bracket line that looks like an attempted
-// Statedef/State header yet fails to parse (a non-numeric or missing state
-// number) returns a descriptive, line-numbered error rather than being
-// silently skipped, as does a "[State N]" block with no enclosing Statedef
-// and a reader that fails outright. A missing closing bracket on an
-// otherwise-recognizable Statedef/State header attempt is recovered rather
-// than treated as an error (see recoverMissingClosingBracket); a bracket
-// line missing "]" that isn't recognizable as either header attempt is
-// genuinely unrelated content (e.g. a decorative banner line) and is
-// skipped without erroring, the same way a *closed* unrecognized section
-// already is (see backlog item 053). See
-// .vibe/decisions/012-cns-parse-header-detection-strategy.md.
-// A content line inside a block that isn't a valid "key=value" pair (no "="
-// character) is ignored rather than erroring, the same way an unrecognized
-// key already is (see backlog item 043).
-// Comment lines (';', whole-line or trailing) are ignored. An empty input
-// returns an empty, nil-error result.
+// predictable lookup. A "[Statedef" header whose state number is not a
+// number returns a descriptive, line-numbered error. A content line inside a
+// block that isn't a valid "key=value" pair (no "=" character) is ignored
+// rather than erroring, the same way an unrecognized key already is (see
+// backlog item 043). Comment lines (';', whole-line or trailing) are
+// ignored. An empty input returns an empty, nil-error result. See
+// .vibe/decisions/038-state-headers-recognized-as-ikemen-go.md.
 func Parse(r io.Reader) ([]StateDef, error) {
 	scanner := bufio.NewScanner(r)
 
 	var states []StateDef
 	var current *StateDef
 	var currentCtrl *Controller
+	// reading is false from a line starting with "[" that is no header until
+	// the next header: the lines in between belong to no block.
+	reading := false
 
 	lineNumber := 0
 	for scanner.Scan() {
@@ -96,22 +98,16 @@ func Parse(r io.Reader) ([]StateDef, error) {
 		}
 
 		if strings.HasPrefix(line, "[") {
+			reading = false
 			if !strings.HasSuffix(line, "]") {
-				recovered, ok := recoverMissingClosingBracket(line)
-				if !ok {
-					// Not a recognizable attempt at either header shape this
-					// package is responsible for — genuinely unrelated
-					// content (e.g. a decorative banner line), tolerated the
-					// same way a *closed* unrecognized section already is.
-					// See backlog item 053.
-					current = nil
-					currentCtrl = nil
-					continue
-				}
-				line = recovered
+				continue
 			}
 
-			if m := statedefHeaderPattern.FindStringSubmatch(line); m != nil {
+			if IsStatedefHeader(line) {
+				m := statedefNumberPattern.FindStringSubmatch(line[len("[statedef "):])
+				if m == nil {
+					return nil, fmt.Errorf("cns: line %d: malformed Statedef header %q", lineNumber, line)
+				}
 				number, err := strconv.Atoi(m[1])
 				if err != nil {
 					return nil, fmt.Errorf("cns: line %d: invalid Statedef number %q: %w", lineNumber, m[1], err)
@@ -119,36 +115,25 @@ func Parse(r io.Reader) ([]StateDef, error) {
 				states = append(states, StateDef{Number: number})
 				current = &states[len(states)-1]
 				currentCtrl = nil
+				reading = true
 				continue
 			}
-			if statedefAttemptPattern.MatchString(line) {
-				return nil, fmt.Errorf("cns: line %d: malformed Statedef header %q", lineNumber, line)
-			}
 
-			if stateHeaderPattern.MatchString(line) {
-				// A block outside any Statedef is skipped with its lines, as
-				// Ikemen GO skips everything until the next Statedef
-				// (compiler.go:7228-7238, 7280-7290, commit 54d4148a).
-				if current == nil {
-					currentCtrl = nil
-					continue
-				}
+			if current != nil && IsStateHeader(line) {
 				current.Controllers = append(current.Controllers, Controller{})
 				currentCtrl = &current.Controllers[len(current.Controllers)-1]
+				reading = true
 				continue
 			}
 
-			// An unrecognized section: its content has no place in this
-			// model, so following lines aren't attributed to any
-			// Statedef/Controller until the next recognized header.
+			// Any other closed bracket section ends the Statedef; outside a
+			// Statedef it is skipped with its lines.
 			current = nil
 			currentCtrl = nil
 			continue
 		}
 
-		if current == nil {
-			// Content before the first Statedef, or inside an
-			// unrecognized section, has nothing to attach to.
+		if current == nil || !reading {
 			continue
 		}
 
@@ -182,28 +167,6 @@ func Parse(r io.Reader) ([]StateDef, error) {
 		}
 	}
 	return states, nil
-}
-
-// recoverMissingClosingBracket handles a bracket line with no closing "]" —
-// a real-world .cns authoring typo (see backlog item 042: a full corpus scan
-// found "[State N, label"/"[Statedef N, label" missing their closing
-// bracket is the single most common character.Load failure, ~15% of a
-// 717-file corpus) that real MUGEN/Ikemen engines tolerate. When line looks
-// like an attempt at a "[Statedef ...]" or "[State ...]" header (matches
-// statedefAttemptPattern/stateAttemptPattern), the missing "]" is appended
-// so the normal header-matching logic below runs exactly as it would on a
-// correctly bracketed line, producing equivalent StateDef/Controller data —
-// including still returning a "malformed Statedef header" error for a
-// recognizable-but-invalid attempt (e.g. a non-numeric Statedef number).
-// Any other bracket line missing "]" is genuinely unrelated content, not a
-// typo in either header shape this parser is responsible for, and is left
-// unrecovered — the caller then skips it without erroring, matching
-// .vibe/decisions/012's distinction and backlog item 053.
-func recoverMissingClosingBracket(line string) (string, bool) {
-	if statedefAttemptPattern.MatchString(line) || stateAttemptPattern.MatchString(line) {
-		return line + "]", true
-	}
-	return line, false
 }
 
 // applyControllerField applies a single key=value line to a Controller

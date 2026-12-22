@@ -15,3 +15,5 @@ Ikemen GO strips a leading UTF-8 BOM before compiling an `.air` (`LoadText`, `sr
 
 ## Notes
 Found by the review of item 075 (2026-11-30).
+
+The `.cns`, `.cmd` and `.st` readers do not strip the mark either (review of item 098): Ikemen GO does (src/common.go:515-517), so a file whose first line is a header loses its first state. 63 such files of the `ikemen-quick-versus` collection start with the mark, and in 5 of them a header is on that first line: `[Data]` in bomberman.cns, `[Remap]` in bomberman.cmd, JOJO.cmd, alessi.cmd and joseph.cmd (counted on 2026-12-22).

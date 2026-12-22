@@ -864,10 +864,17 @@ controller that follows always attaches to whichever `Statedef` is currently
 open. Bracket sections that don't start with the `statedef`/`state` keyword
 at all — `[Data]`, `[Clsn1Default]`, and the like — are skipped without
 validating their content, the same tolerance `def.Parse` applies to sections
-outside its own scope. A `[Statedef ...]`/`[State ...]` header missing its
-closing `]` — a common real-world authoring typo — is recovered as if the
-bracket were present, producing the same `StateDef`/`Controller` data a
-correctly closed header would have. See
+outside its own scope. Headers are recognized
+exactly as Ikemen GO's `stateCompileCNS` does (`cns.IsStatedefHeader`,
+`cns.IsStateHeader`): once its `;` comment and outer spaces are cut, the line
+starts with `[`, ends with `]`, and has `statedef ` or `state ` (one space,
+any case) right after the bracket. A line starting with `[` that does not end
+with `]` (`[State -2, Blocking-12`, `[State 2446, 1]yy`) ends the block
+being read: its lines are skipped up to the next closed bracket line, so the
+controller header after a malformed `[Statedef 5, x` still belongs to the
+`Statedef` before it, and a closed section that is not `[State ...]`
+(`[Data]`, `[State]`, `[ State 1]`) ends the `Statedef`. Format-preserving edits keep the
+skipped lines where they are (backlog item 098). See
 [`.vibe/decisions/012-cns-parse-header-detection-strategy.md`](../.vibe/decisions/012-cns-parse-header-detection-strategy.md)
 and
 [`.vibe/decisions/022-cns-parse-state-header-accepts-any-label.md`](../.vibe/decisions/022-cns-parse-state-header-accepts-any-label.md).
@@ -887,11 +894,7 @@ instead (see the data model section above and
 
 `Parse` returns a descriptive error identifying the offending line number,
 rather than panicking or silently producing incorrect data, when:
-- a `[...]` section header line is missing its closing `]` and isn't
-  recognizable as a `[Statedef ...]`/`[State ...]` header attempt (see above)
-- a bracket line starts with the `statedef` keyword but its state number is
-  missing or non-numeric
-- a `[State ...]` block appears with no enclosing `[Statedef ...]` block
+- a closed `[Statedef ...]` header has a missing or non-numeric state number
 - the underlying reader itself fails
 
 An empty input is not an error: `Parse` returns an empty `[]StateDef` and a
@@ -1088,8 +1091,8 @@ so `RealStates` is what `character.Load` merges into `Character.States`. See
 rather than panicking or silently producing incorrect data, when:
 - a `[Remap]`/`[Defaults]`/`[Command]` section header line is missing its
   closing `]` (a bracket line missing `]` that isn't an attempt at one of
-  those three — e.g. a `[State ...]` header — is left for `cns.Parse`'s own
-  recovery instead)
+  those three — e.g. a `[State ...]` header — is left for `cns.Parse`, which
+  skips it when it lacks its `]`)
 - the delegated `cns.Parse` call itself returns an error (a malformed
   `[Statedef -1]`/`[State ...]` block)
 - the underlying reader itself fails

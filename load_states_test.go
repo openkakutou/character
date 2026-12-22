@@ -194,7 +194,7 @@ func TestLoad_StateFileFoundNowhere_ReportedAndOthersMerged(t *testing.T) {
 }
 
 func TestLoad_MalformedCnsStateFile_ReportedAndOthersMerged(t *testing.T) {
-	path := writeStatesCharacter(t, "", "st = bad.cns\nst1 = a.cns\n", map[string]string{"bad.cns": "[Statedef\ntype = S\n", "a.cns": statedefs(200)})
+	path := writeStatesCharacter(t, "", "st = bad.cns\nst1 = a.cns\n", map[string]string{"bad.cns": "[Statedef abc]\ntype = S\n", "a.cns": statedefs(200)})
 	c, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load must succeed, got %v", err)

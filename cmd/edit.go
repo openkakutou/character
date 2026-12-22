@@ -143,7 +143,7 @@ func indexText(src []byte) *textIndex {
 				seenSections[s.kind] = true
 			}
 		}
-		if s.kind == kindOther && (statedefHeaderAttemptPattern.MatchString(line) || stateHeaderAttemptPattern.MatchString(line)) {
+		if s.kind == kindOther && (cns.IsStatedefHeader(line) || cns.IsStateHeader(line)) {
 			s.kind = kindState
 		}
 		for i := h + 1; i < end; i++ {

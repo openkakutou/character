@@ -164,7 +164,7 @@ func TestSerializeEdited_CRLFSource_KeepsCRLFOnPatchedAndGeneratedLines(t *testi
 }
 
 func TestSerializeEdited_RealisticQuirks_UntouchedLinesStayVerbatim(t *testing.T) {
-	src := "[Statedef 200, Stand\r\nType=S ;t\r\nanim = IfElse(life<5,1,2)\r\n\r\njunk line\r\n[State 200, lbl\r\ntype = Null\r\ntrigger1 = 1\r\n"
+	src := "[Statedef 200, Stand]\r\nType=S ;t\r\nanim = IfElse(life<5,1,2)\r\n\r\njunk line\r\n[State 200, lbl]\r\ntype = Null\r\ntrigger1 = 1\r\n"
 	got := editSerialize(t, src, func(d *Document) {
 		d.StateDefs[0].Controllers[0].Triggers[0] = "0"
 	})

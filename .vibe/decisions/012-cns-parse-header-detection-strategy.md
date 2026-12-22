@@ -1,6 +1,6 @@
 ---
 date: 2026-08-06
-status: accepted
+status: superseded by 038
 ---
 # cns.Parse distinguishes malformed Statedef/State headers from unrecognized sections
 
