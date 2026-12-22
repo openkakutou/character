@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/openkakutou/character/internal/textbom"
 )
 
 // stripComment removes a ".air" comment from line — everything from the
@@ -103,7 +105,7 @@ func actionNumberSpan(line string) (start, end int, ok bool) {
 // A line too long for a fixed buffer is read like any other. Only a reader
 // that fails outright makes Parse return an error.
 func Parse(r io.Reader) ([]Animation, error) {
-	source, err := io.ReadAll(r)
+	source, err := textbom.ReadText(r)
 	if err != nil {
 		return nil, fmt.Errorf("air: reading: %w", err)
 	}

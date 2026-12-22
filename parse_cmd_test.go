@@ -120,15 +120,15 @@ func TestParseCmd_EmptyInput_ReturnsNormalizedZeroValue(t *testing.T) {
 }
 
 // TestParseCmd_MalformedInput_ReturnsDescriptiveError verifies a malformed
-// .cmd (an unclosed attempt at this package's own [Command] header) returns
+// .cmd (a [Statedef] header whose state number is not a number) returns
 // a descriptive error rather than panicking — the error path the WASM
 // entrypoint's own never-throws guarantee relies on.
 func TestParseCmd_MalformedInput_ReturnsDescriptiveError(t *testing.T) {
-	src := []byte("[Command\nname = \"a\"\n")
+	src := []byte("[Statedef abc]\n")
 
 	_, err := ParseCmd(src)
 	if err == nil {
-		t.Fatal("expected an error for a malformed [Command] header, got nil")
+		t.Fatal("expected an error for a [Statedef] header with no state number, got nil")
 	}
 	if !strings.Contains(err.Error(), "cmd:") {
 		t.Errorf("expected error to mention the cmd package's own diagnostic, got: %v", err)

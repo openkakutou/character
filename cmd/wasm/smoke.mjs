@@ -94,7 +94,7 @@ const cmdRoundTrip = globalThis.OpenKakutouCharacter.saveCmd(cmdBytes, JSON.stri
 assert(cmdRoundTrip.error === null, `load commands -> saveCmd reports no error (got: ${cmdRoundTrip.error})`);
 assert(Buffer.from(cmdRoundTrip.bytes).equals(Buffer.from(cmdBytes)), "load commands -> saveCmd reproduces cmdBytes byte-for-byte");
 
-const badCmdResult = globalThis.OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes, undefined, new TextEncoder().encode("[Command\nname = \"a\"\n"));
+const badCmdResult = globalThis.OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes, undefined, new TextEncoder().encode("[Statedef abc]\n"));
 assert(badCmdResult.error === null, "malformed cmdBytes does not fail the load");
 const badCmdCharacter = JSON.parse(badCmdResult.character ?? "null");
 assert(typeof badCmdCharacter?.commandError === "string" && badCmdCharacter.commandError.length > 0, "malformed cmdBytes: commandError is a non-empty string");
@@ -380,7 +380,7 @@ assert(ikemenCommandFile?.commands?.[0]?.input === "~$D, /$U, a+b~", `loadCmd (I
 assert(Array.isArray(ikemenCommandFile?.states) && ikemenCommandFile.states.length === 1 && ikemenCommandFile.states[0].number === -1, `loadCmd (Ikemen-style) still synthesizes and links the implicit Statedef -1 (got: ${JSON.stringify(ikemenCommandFile?.states)})`);
 
 // loadCmd: malformed .cmd bytes return a descriptive error, not a throw.
-const loadCmdMalformedResult = globalThis.OpenKakutouCharacter.loadCmd(new TextEncoder().encode("[Command\nname = \"a\"\n"));
+const loadCmdMalformedResult = globalThis.OpenKakutouCharacter.loadCmd(new TextEncoder().encode("[Statedef abc]\n"));
 assert(loadCmdMalformedResult.commandFile === null, "loadCmd (malformed) returns null commandFile");
 assert(typeof loadCmdMalformedResult.error === "string" && loadCmdMalformedResult.error.length > 0, `loadCmd (malformed) reports a descriptive error (got: ${loadCmdMalformedResult.error})`);
 

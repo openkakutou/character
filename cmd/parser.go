@@ -7,28 +7,12 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/openkakutou/character/cns"
+	"github.com/openkakutou/character/internal/textbom"
 )
-
-// commandSectionAttemptPattern recognizes any bracket line that starts with
-// one of this package's own three known section keywords ("remap",
-// "defaults", "command"), whether or not it goes on to be a validly closed
-// header — used to tell a malformed attempt at one of them apart from a
-// genuinely unrelated section (including a "[Statedef ...]"/"[State ...]"
-// block, which belongs to the cns package instead). The keyword must be
-// immediately followed by whitespace, "]", or end of line, so a bare
-// "[Command" with nothing else on the line is still recognized as an
-// attempt rather than being left for cns.Parse's own (now silently
-// tolerant, see backlog item 053) unrelated-content handling. The command
-// sections are read by Ikemen GO's ReadIniSection
-// (common.go:1054-1069), which takes a section name from a line ending with
-// "]" like the state headers do (backlog item 098); this package keeps
-// reporting the unclosed attempt instead of skipping it.
-var commandSectionAttemptPattern = regexp.MustCompile(`(?i)^\[\s*(remap|defaults|command)(\s|\]|$)`)
 
 // Parse reads MUGEN/Ikemen GO .cmd input-command text from r and returns the
 // CommandFile it describes.
@@ -55,18 +39,16 @@ var commandSectionAttemptPattern = regexp.MustCompile(`(?i)^\[\s*(remap|defaults
 // any MUGEN/Ikemen input-sequence modifiers ("~", "$", "/", "+"). Every
 // "[Remap]" key/value pair becomes a lowercase-keyed Remap entry.
 //
-// A bracket line missing its closing "]" that looks like an attempt at this
-// package's own "[Remap]"/"[Defaults]"/"[Command]" header returns a
-// descriptive, line-numbered error; any other bracket line missing "]"
-// (including a "[State ...]" header, which Ikemen GO skips when it lacks its
-// "]", see backlog item 098) is left for cns.Parse and is not treated as an
-// error here. A content line inside a
-// known section that isn't a valid "key=value" pair is ignored rather than
+// A bracket line missing its closing "]" is skipped with its lines, and ends
+// the section before it, whichever header it tried to write ("[Command",
+// "[Remap", "[Defaults", "[State ..."), as Ikemen GO's SectionName and
+// ReadIniSection do (common.go:862-881, 1054-1069; backlog items 098, 101).
+// A content line inside a known section that isn't a valid "key=value" pair is ignored rather than
 // erroring, the same tolerance def.Parse/cns.Parse already apply. Comment
 // lines (';', whole-line or trailing) are ignored. An empty input returns a
 // zero-value CommandFile and a nil error.
 func Parse(r io.Reader) (CommandFile, error) {
-	source, err := io.ReadAll(r)
+	source, err := textbom.ReadText(r)
 	if err != nil {
 		return CommandFile{}, fmt.Errorf("cmd: reading command source: %w", err)
 	}
@@ -180,12 +162,11 @@ func parseSections(r io.Reader) (CommandFile, error) {
 
 		if strings.HasPrefix(line, "[") {
 			if !strings.HasSuffix(line, "]") {
-				if commandSectionAttemptPattern.MatchString(line) {
-					return CommandFile{}, fmt.Errorf("cmd: line %d: malformed section header %q", lineNumber, line)
-				}
-				// Not an attempt at one of this package's own headers
-				// (e.g. a "[State ...]" header missing its closing "]") —
-				// left for cns.Parse, which skips it.
+				// Ikemen GO's SectionName gives no name to a line that does
+				// not end with "]": it ends the section before it and is
+				// skipped with its lines, whichever section it tried to open
+				// (common.go:862-881, 1054-1069). A "[State ...]" header is
+				// left for cns.Parse, which skips it too.
 				currentSection = ""
 				currentCommand = nil
 				continue

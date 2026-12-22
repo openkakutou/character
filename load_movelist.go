@@ -1,10 +1,10 @@
 package character
 
 import (
-	"bytes"
 	"fmt"
 
 	"github.com/openkakutou/character/def"
+	"github.com/openkakutou/character/internal/textbom"
 )
 
 // Movelist is one move list declared by a .def [Files] key ("movelist",
@@ -32,9 +32,6 @@ type Movelist struct {
 	Error string `json:"error,omitempty"`
 }
 
-// utf8BOM is the byte order mark Ikemen GO strips from a move list file.
-var utf8BOM = []byte{0xef, 0xbb, 0xbf}
-
 // resolveMovelists reads the file of each declaration in refs, in order,
 // through read. A read failure is reported in that entry's Error. The result
 // is never nil.
@@ -46,7 +43,8 @@ func resolveMovelists(refs []def.MovelistRef, read func(file string) ([]byte, er
 		if err != nil {
 			entry.Error = fmt.Sprintf("character: reading move list file %q: %v", ref.File, err)
 		} else {
-			entry.Text = string(bytes.TrimPrefix(data, utf8BOM))
+			_, text := textbom.Split(data)
+			entry.Text = string(text)
 		}
 		movelists = append(movelists, entry)
 	}

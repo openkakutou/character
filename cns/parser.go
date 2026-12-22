@@ -4,11 +4,14 @@ package cns
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/openkakutou/character/internal/textbom"
 )
 
 // statedefNumberPattern reads the state number that follows "[Statedef " in a
@@ -80,7 +83,11 @@ func IsStateHeader(line string) bool {
 // ignored. An empty input returns an empty, nil-error result. See
 // .vibe/decisions/038-state-headers-recognized-as-ikemen-go.md.
 func Parse(r io.Reader) ([]StateDef, error) {
-	scanner := bufio.NewScanner(r)
+	text, err := textbom.ReadText(r)
+	if err != nil {
+		return nil, fmt.Errorf("cns: reading combat logic source: %w", err)
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(text))
 
 	var states []StateDef
 	var current *StateDef

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+
+	"github.com/openkakutou/character/internal/textbom"
 )
 
 // Document is the write-path counterpart to Parse/Serialize: it exists so a
@@ -22,7 +24,8 @@ import (
 type Document struct {
 	Info CharacterInfo
 
-	source []byte
+	mark   []byte // UTF-8 byte order mark that began the file, written back as it was
+	source []byte // the text after the mark
 
 	// layout and baseline are what SerializeEdited needs: where each
 	// recognized key sits in source, and the CharacterInfo as parsed (kept
@@ -35,10 +38,11 @@ type Document struct {
 // r, decoding it the same way Parse does while also retaining the exact
 // source bytes needed for a faithful round trip through Serialize.
 func ParseDocument(r io.Reader) (*Document, error) {
-	source, err := io.ReadAll(r)
+	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("def: reading document source: %w", err)
 	}
+	mark, source := textbom.Split(data)
 
 	info, err := Parse(bytes.NewReader(source))
 	if err != nil {
@@ -47,6 +51,7 @@ func ParseDocument(r io.Reader) (*Document, error) {
 
 	return &Document{
 		Info:     info,
+		mark:     mark,
 		source:   source,
 		layout:   indexSource(source),
 		baseline: cloneInfo(info),
@@ -57,6 +62,9 @@ func ParseDocument(r io.Reader) (*Document, error) {
 // reproducing the exact text ParseDocument read — including comments,
 // section ordering, unrecognized sections, and original line endings.
 func (d *Document) Serialize(w io.Writer) error {
+	if _, err := w.Write(d.mark); err != nil {
+		return fmt.Errorf("def: writing document: %w", err)
+	}
 	if _, err := w.Write(d.source); err != nil {
 		return fmt.Errorf("def: writing document: %w", err)
 	}

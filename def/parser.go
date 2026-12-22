@@ -4,12 +4,15 @@ package def
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/openkakutou/character/internal/textbom"
 )
 
 // stateFileKeyPattern matches the "st", "st1", "st2", ... keys that
@@ -71,7 +74,11 @@ func firstOfKey(seen map[string]bool, section, key string) bool {
 // erroring, the same way an unrecognized key already is — real MUGEN/Ikemen
 // engines tolerate it.
 func Parse(r io.Reader) (CharacterInfo, error) {
-	scanner := bufio.NewScanner(r)
+	text, err := textbom.ReadText(r)
+	if err != nil {
+		return CharacterInfo{}, fmt.Errorf("def: reading character definition source: %w", err)
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(text))
 
 	var info CharacterInfo
 	var currentSection string

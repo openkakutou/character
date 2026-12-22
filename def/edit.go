@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/openkakutou/character/internal/textbom"
 )
 
 // srcLine is one source line split into its text and its own line ending
@@ -205,6 +207,10 @@ func patchValue(body, value string) string {
 //   - Movelists are read-only here: movelist lines are never changed, added
 //     or removed, so they always stay byte-for-byte as in the source.
 func (d *Document) SerializeEdited(w io.Writer, info CharacterInfo) error {
+	return d.serializeEdited(textbom.WithMark(w, d.mark), info)
+}
+
+func (d *Document) serializeEdited(w io.Writer, info CharacterInfo) error {
 	l := d.layout
 	eol := dominantEOL(l.lines)
 	replace := map[int]string{}

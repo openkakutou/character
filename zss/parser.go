@@ -4,11 +4,14 @@ package zss
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/openkakutou/character/internal/textbom"
 )
 
 // statedefHeaderPattern matches a "[Statedef N]" or
@@ -43,7 +46,11 @@ var functionHeaderPattern = regexp.MustCompile(`(?i)^\[\s*function\s+([A-Za-z_]\
 // corpus scan found no top-level content other than these two header
 // shapes. An empty input returns an empty, nil-error Script.
 func Parse(r io.Reader) (Script, error) {
-	scanner := bufio.NewScanner(r)
+	text, err := textbom.ReadText(r)
+	if err != nil {
+		return Script{}, fmt.Errorf("zss: reading script source: %w", err)
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(text))
 	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
 
 	var script Script

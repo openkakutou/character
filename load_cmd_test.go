@@ -100,7 +100,7 @@ func TestLoad_MissingCmdFile_NonFatalWithCommandError(t *testing.T) {
 }
 
 func TestLoad_MalformedCmdFile_NonFatalWithCommandError(t *testing.T) {
-	c, err := Load(writeCmdFixtureCharacter(t, true, true, "[Command\nname = \"a\"\n"))
+	c, err := Load(writeCmdFixtureCharacter(t, true, true, "[Statedef abc]\n"))
 	if err != nil {
 		t.Fatalf("Load must succeed when .cmd is malformed, got: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestLoadBytes_NoCmdBytes_NoErrorAndNonNullJSON(t *testing.T) {
 
 func TestLoadBytes_MalformedCmdBytes_NonFatalWithCommandError(t *testing.T) {
 	defBytes, airBytes, sffBytes, cnsBytes := fixtureCharacterBytes(t)
-	c, err := LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, nil, []byte("[Command\nname = \"a\"\n"), nil, nil)
+	c, err := LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, nil, []byte("[Statedef abc]\n"), nil, nil)
 	if err != nil {
 		t.Fatalf("LoadBytes must not fail on malformed cmd: %v", err)
 	}

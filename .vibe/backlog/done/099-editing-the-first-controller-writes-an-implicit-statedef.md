@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 depends_on: []
 ---
 # Editing the first controller of a .cmd without a Statedef brings ignored controllers to life
@@ -9,5 +9,8 @@ In a `.cmd` with `[State -1, x]` blocks and no `[Statedef -1]`, Ikemen GO skips 
 🔒 MUST: MUGEN 1.0/1.1 and Ikemen GO, verified against Ikemen GO (roadmap decision 038).
 
 ## Acceptance Criteria
-- [ ] Removing the first controller, or inserting one before it, leaves the file without a `[Statedef -1]`
-- [ ] A renumbered header, or one that received keys, is still written
+- [x] Removing the first controller, or inserting one before it, leaves the file without a `[Statedef -1]`
+- [x] A renumbered header, or one that received keys, is still written
+
+## Result
+The added header is written only when the edit renumbered it or gave it keys.

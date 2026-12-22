@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/openkakutou/character/cns"
 )
 
 func editedWith(t *testing.T, src string, mutate func(f *CommandFile)) string {
@@ -269,4 +271,40 @@ func TestSerializeEdited_RepeatedSections_EditsTheFirst(t *testing.T) {
 		f.Remap["b"] = "y"
 		f.Defaults.BufferTime = 2
 	})
+}
+
+const implicitTwoControllers = "[Command]\nname = \"a\"\ncommand = a\n\n[State -1, One]\ntype = Null\ntrigger1 = 1\n\n[State -1, Two]\ntype = VarSet\ntrigger1 = 1\nvalue = 1\n"
+
+func TestSerializeEdited_ImplicitStatedef_FirstControllerRemoved_StaysImplicit(t *testing.T) {
+	want := "[Command]\nname = \"a\"\ncommand = a\n\n\n[State -1, Two]\ntype = VarSet\ntrigger1 = 1\nvalue = 1\n"
+	expectEdit(t, implicitTwoControllers, want, func(f *CommandFile) {
+		f.States[0].Controllers = f.States[0].Controllers[1:]
+	})
+}
+
+func TestSerializeEdited_ImplicitStatedef_ControllerInsertedFirst_StaysImplicit(t *testing.T) {
+	got := editedWith(t, implicitTwoControllers, func(f *CommandFile) {
+		inserted := cns.Controller{Type: "Null", Triggers: []string{"2"}}
+		f.States[0].Controllers = append([]cns.Controller{inserted}, f.States[0].Controllers...)
+	})
+	if strings.Contains(strings.ToLower(got), "[statedef") {
+		t.Errorf("a [Statedef -1] was written: %q", got)
+	}
+	file, err := Parse(strings.NewReader(got))
+	if err != nil || len(file.States[0].Controllers) != 3 {
+		t.Errorf("reparse: %+v, %v; want three controllers", file.States, err)
+	}
+}
+
+func TestSerializeEdited_ImplicitStatedef_RenumberedHeader_IsWritten(t *testing.T) {
+	got := editedWith(t, implicitTwoControllers, func(f *CommandFile) { f.States[0].Number = -2 })
+	if !strings.Contains(got, "[Statedef -2]") {
+		t.Errorf("renumbered header not written: %q", got)
+	}
+}
+
+func TestSerializeEdited_UnclosedCommandHeader_StaysAsWrittenWhileTheClosedCommandIsEdited(t *testing.T) {
+	src := "[Command\nname = \"x\"\ncommand = x\n\n[Command]\nname = \"b\"\ncommand = b\n"
+	want := "[Command\nname = \"x\"\ncommand = x\n\n[Command]\nname = \"b\"\ncommand = c\n"
+	expectEdit(t, src, want, func(f *CommandFile) { f.Commands[0].Input = "c" })
 }

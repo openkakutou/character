@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/openkakutou/character/internal/textbom"
 )
 
 // Format-preserving edits (see
@@ -517,14 +519,15 @@ func (d *Document) SerializeEdited(w io.Writer, states []StateDef) error {
 	if d.index == nil {
 		d.index = indexSource(d.source)
 	}
-	return editSource(w, d.source, d.index, states)
+	return editSource(textbom.WithMark(w, d.mark), d.source, d.index, states)
 }
 
 // EditSource is SerializeEdited for raw .cns text that is not held in a
 // Document (e.g. the Statedef -1 block embedded in a .cmd file): it writes
 // source to w with states applied, leaving every unrelated line untouched.
 func EditSource(w io.Writer, source []byte, states []StateDef) error {
-	return editSource(w, source, indexSource(source), states)
+	mark, text := textbom.Split(source)
+	return editSource(textbom.WithMark(w, mark), text, indexSource(text), states)
 }
 
 func editSource(w io.Writer, source []byte, idx *sourceIndex, states []StateDef) error {

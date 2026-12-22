@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/openkakutou/character/internal/textbom"
 )
 
 // blockSpan locates one baseline block in the source, in line indexes
@@ -256,6 +258,10 @@ func (d *Document) SerializeEdited(w io.Writer, script Script) error {
 	if reflect.DeepEqual(script, d.baseline) {
 		return d.Serialize(w)
 	}
+	return d.serializeEdited(textbom.WithMark(w, d.mark), script)
+}
+
+func (d *Document) serializeEdited(w io.Writer, script Script) error {
 	lines := splitLines(d.source)
 	eol := dominantEOL(d.source)
 	spans := d.spans

@@ -185,21 +185,42 @@ func TestParse_EmptyInput_ReturnsZeroValueCommandFile(t *testing.T) {
 	}
 }
 
-func TestParse_MalformedCommandSectionHeader_ReturnsDescriptiveError(t *testing.T) {
-	// "[Command" is missing its closing "]" and is recognizable as an
-	// attempt at this package's own "[Command]" header (as opposed to a
-	// genuinely unrelated section, which Parse tolerates without error) —
-	// mirrors cns.Parse's own attempted-header-vs-unrelated-content
-	// distinction (.vibe/decisions/012).
-	src := `[Command
-name = "a"
-`
-	_, err := Parse(strings.NewReader(src))
-	if err == nil {
-		t.Fatal("expected an error for a malformed [Command] header, got nil")
+func TestParse_UnclosedCommandHeader_IsSkippedWithItsLines(t *testing.T) {
+	src := "[Command\nname = \"a\"\ncommand = a\n\n[Command]\nname = \"b\"\ncommand = b\n"
+	file, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
 	}
-	if !strings.Contains(err.Error(), "line 1") {
-		t.Errorf("expected the error to name line 1, got: %v", err)
+	if len(file.Commands) != 1 || file.Commands[0].Name != "b" {
+		t.Errorf("commands = %+v; want only the closed command b", file.Commands)
+	}
+}
+
+func TestParse_UnclosedRemapAndDefaultsHeaders_AreSkippedAndEndTheSectionBeforeThem(t *testing.T) {
+	src := "[Remap]\nx = y\n[Remap\na = b\n[Defaults\ncommand.time = 5\n[Command]\nname = \"c\"\ncommand = c\n"
+	file, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(file.Remap) != 1 || file.Remap["x"] != "y" {
+		t.Errorf("remap = %v; want only x=y", file.Remap)
+	}
+	if file.Defaults.Time != 0 {
+		t.Errorf("defaults time = %d; want 0, the unclosed [Defaults is skipped", file.Defaults.Time)
+	}
+	if len(file.Commands) != 1 || file.Commands[0].Name != "c" {
+		t.Errorf("commands = %+v; want c", file.Commands)
+	}
+}
+
+func TestParse_ClosedHeaderAfterAnUnclosedOne_StillCountsAsTheFirst(t *testing.T) {
+	src := "[Remap\na = b\n[Remap]\nx = y\n"
+	file, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(file.Remap) != 1 || file.Remap["x"] != "y" {
+		t.Errorf("remap = %v; want only x=y", file.Remap)
 	}
 }
 

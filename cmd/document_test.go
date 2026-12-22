@@ -80,9 +80,7 @@ func TestParseDocument_EmptyInput_SerializeReproducesEmptySource(t *testing.T) {
 }
 
 func TestParseDocument_MalformedSource_ReturnsError(t *testing.T) {
-	src := `[Command
-name = "a"
-`
+	src := "[Statedef abc]\n"
 	_, err := ParseDocument(strings.NewReader(src))
 	if err == nil {
 		t.Fatal("expected an error for malformed source, got nil")

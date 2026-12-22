@@ -3,6 +3,8 @@ package air
 import (
 	"fmt"
 	"io"
+
+	"github.com/openkakutou/character/internal/textbom"
 )
 
 // Document is the write-path counterpart to Parse/Serialize: it exists so a
@@ -24,7 +26,8 @@ import (
 type Document struct {
 	Animations []Animation
 
-	source []byte
+	mark   []byte       // UTF-8 byte order mark that began the file, written back as it was
+	source []byte       // the text after the mark
 	spans  []actionSpan // source line ranges of each action, for SerializeEdited
 }
 
@@ -32,25 +35,35 @@ type Document struct {
 // it the same way Parse does while also retaining the exact source bytes
 // needed for a faithful round trip through Serialize.
 func ParseDocument(r io.Reader) (*Document, error) {
-	source, err := io.ReadAll(r)
+	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("air: reading document source: %w", err)
 	}
+	mark, source := textbom.Split(data)
 
 	animations, spans, err := parseSource(source)
 	if err != nil {
 		return nil, err
 	}
 
-	return &Document{Animations: animations, source: source, spans: spans}, nil
+	return &Document{Animations: animations, mark: mark, source: source, spans: spans}, nil
 }
 
 // Serialize writes the Document's retained source back out to w verbatim,
 // reproducing the exact text ParseDocument read — including comments,
 // blank lines, and original line endings.
 func (d *Document) Serialize(w io.Writer) error {
-	if _, err := w.Write(d.source); err != nil {
+	if err := d.writeSource(w); err != nil {
 		return fmt.Errorf("air: writing document: %w", err)
 	}
 	return nil
+}
+
+// writeSource writes the byte order mark and the source as they were read.
+func (d *Document) writeSource(w io.Writer) error {
+	if _, err := w.Write(d.mark); err != nil {
+		return err
+	}
+	_, err := w.Write(d.source)
+	return err
 }

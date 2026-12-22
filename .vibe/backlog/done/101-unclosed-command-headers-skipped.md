@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 depends_on: []
 ---
 # A command header that does not end with a bracket is skipped
@@ -9,4 +9,7 @@ depends_on: []
 🔒 MUST: MUGEN 1.0/1.1 and Ikemen GO, verified against Ikemen GO (roadmap decision 038).
 
 ## Acceptance Criteria
-- [ ] Such a line loads, and its lines are skipped as Ikemen GO skips them
+- [x] Such a line loads, and its lines are skipped as Ikemen GO skips them
+
+## Result
+No file of the collection has an unclosed command header.

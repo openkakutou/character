@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/openkakutou/character/cns"
+	"github.com/openkakutou/character/internal/textbom"
 )
 
 // Format-preserving edits (see
@@ -493,10 +494,11 @@ func editStates(source []byte, states []cns.StateDef) ([]byte, error) {
 	outLines := splitLines(buf.String())
 	for i, l := range outLines {
 		if strings.Contains(l, implicitMarker) {
-			// Keep the header only when cns changed it (renumbered, or header
-			// key lines added right after it); otherwise it stays implicit.
-			changed := !implicitHeaderPattern.MatchString(l) || (i+1 < len(outLines) && k < len(srcLines) && outLines[i+1] != srcLines[k])
-			if changed {
+			// Keep the header only when cns changed it (renumbered, or key
+			// lines added to it); otherwise it stays implicit. What follows it
+			// (a controller removed or inserted before the first one) does
+			// not matter.
+			if !implicitHeaderPattern.MatchString(l) || hasKeyLines(outLines[i+1:]) {
 				out = append(out, strings.Replace(l, " "+implicitMarker, "", 1))
 			}
 			continue
@@ -504,6 +506,21 @@ func editStates(source []byte, states []cns.StateDef) ([]byte, error) {
 		out = append(out, l)
 	}
 	return []byte(strings.Join(out, "")), nil
+}
+
+// hasKeyLines reports whether a key line comes before the next bracket line
+// in lines: blank and comment lines do not count.
+func hasKeyLines(lines []string) bool {
+	for _, l := range lines {
+		text := stripComment(l)
+		if strings.HasPrefix(text, "[") {
+			return false
+		}
+		if text != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // SerializeEdited writes the Document's source to w with file applied: only
@@ -533,7 +550,7 @@ func (d *Document) SerializeEdited(w io.Writer, file CommandFile) error {
 			return err
 		}
 	}
-	if _, err := w.Write(ix.apply(p)); err != nil {
+	if _, err := textbom.WithMark(w, d.mark).Write(ix.apply(p)); err != nil {
 		return fmt.Errorf("cmd: writing edited document: %w", err)
 	}
 	return nil

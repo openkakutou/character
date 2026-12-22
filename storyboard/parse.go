@@ -1,12 +1,12 @@
 package storyboard
 
 import (
-	"bytes"
 	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/openkakutou/character/air"
+	"github.com/openkakutou/character/internal/textbom"
 	"gopkg.in/ini.v1"
 )
 
@@ -76,7 +76,7 @@ func Parse(data []byte) (Storyboard, error) {
 }
 
 func normalizeText(data []byte) string {
-	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+	_, data = textbom.Split(data)
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	return strings.ReplaceAll(text, "\r", "\n")
 }

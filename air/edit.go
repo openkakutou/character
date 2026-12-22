@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/openkakutou/character/internal/textbom"
 )
 
 // blockSpan locates an explicit per-frame "ClsnN: count" declaration and the
@@ -159,6 +161,10 @@ type textEdit struct {
 //
 // Generated lines use the file's dominant line ending (CRLF or LF).
 func (d *Document) SerializeEdited(w io.Writer, animations []Animation) error {
+	return d.serializeEdited(textbom.WithMark(w, d.mark), animations)
+}
+
+func (d *Document) serializeEdited(w io.Writer, animations []Animation) error {
 	base, err := Parse(bytes.NewReader(d.source))
 	if err != nil {
 		return err
