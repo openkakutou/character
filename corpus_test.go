@@ -283,47 +283,12 @@ func editStates(states []cns.StateDef) bool {
 	return false
 }
 
-// firstDiff walks two values and names the first differing path.
-func firstDiff(path string, a, b reflect.Value) string {
-	if a.Kind() != b.Kind() {
-		return path + ": kind"
-	}
-	switch a.Kind() {
-	case reflect.Slice, reflect.Array:
-		if a.Len() != b.Len() {
-			return fmt.Sprintf("%s: len %d vs %d", path, a.Len(), b.Len())
-		}
-		for i := 0; i < a.Len(); i++ {
-			if d := firstDiff(fmt.Sprintf("%s[%d]", path, i), a.Index(i), b.Index(i)); d != "" {
-				return d
-			}
-		}
-	case reflect.Struct:
-		for i := 0; i < a.NumField(); i++ {
-			if d := firstDiff(path+"."+a.Type().Field(i).Name, a.Field(i), b.Field(i)); d != "" {
-				return d
-			}
-		}
-	case reflect.Map:
-		if a.Len() != b.Len() {
-			return fmt.Sprintf("%s: map len %d vs %d", path, a.Len(), b.Len())
-		}
-		for _, k := range a.MapKeys() {
-			bv := b.MapIndex(k)
-			if !bv.IsValid() || fmt.Sprint(bv.Interface()) != fmt.Sprint(a.MapIndex(k).Interface()) {
-				return fmt.Sprintf("%s[%v]: %v vs %v", path, k, a.MapIndex(k), bv)
-			}
-		}
-	default:
-		if !reflect.DeepEqual(a.Interface(), b.Interface()) {
-			return fmt.Sprintf("%s: %v vs %v", path, a.Interface(), b.Interface())
-		}
-	}
-	return ""
-}
-
 func reparseDiff(again, want any) string {
-	return "reparse differs: " + firstDiff("", reflect.ValueOf(again), reflect.ValueOf(want))
+	difference := firstDifference("", reflect.ValueOf(again), reflect.ValueOf(want))
+	if difference == "" {
+		difference = "a field the write path does not write"
+	}
+	return "reparse differs: " + difference
 }
 
 func corpusCns(data []byte) (bool, bool, string) {

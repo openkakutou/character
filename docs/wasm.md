@@ -233,7 +233,15 @@ globalThis.OpenKakutouCharacter.saveZss(originalZssBytes, editedScriptJSON)
     `Document.SerializeEdited`); fresh, valid text only when the original is
     empty.
   - `error` — a descriptive message: a malformed original, malformed JSON,
-    or a wrong argument count.
+    a wrong argument count, or a model the saved text does not read back as
+    (the message names the field, e.g. `commands[1].name`; nothing is
+    returned in `bytes` then).
+- **Text that is not UTF-8**: JSON holds UTF-8 only, so a Shift-JIS name
+  reaches the caller (and comes back) as U+FFFD characters. A save takes the
+  original bytes back for every string that came back unchanged, and for the
+  characters before and after a change inside a string; only the characters
+  the caller typed are written as UTF-8. Two names of the original that read
+  alike after JSON are told apart by their place in the file.
 - Same never-throws, never-broken-after-an-error guarantee as `load`.
 
 See [docs/api.md](api.md#saving-edited-characters) for the underlying

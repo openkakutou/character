@@ -146,19 +146,43 @@ func TestSerializeEditedClsnBoxCountChangeRewritesOnlyThatBlock(t *testing.T) {
 		a[0].Frames[0].Clsn2 = append(a[0].Frames[0].Clsn2, ClsnBox{9, 9, 9, 9})
 		return a
 	})
-	want := "[Begin Action 0]\nClsn2: 3 ;decl\n Clsn2[0] = 1,2,3,4\n Clsn2[1] = 5,6,7,8\n Clsn2[2] = 9,9,9,9\n; note\n0,0, 0,0, 5 ;f\n"
+	want := "[Begin Action 0]\nClsn2: 3 ;decl\n Clsn2 [0] = 1,2,3,4 ;keep\n Clsn2[1] = 5,6,7,8\n Clsn2[2] = 9,9,9,9\n; note\n0,0, 0,0, 5 ;f\n"
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
 
-func TestSerializeEditedChangedDefaultBoxesRegenerateTheAction(t *testing.T) {
+func TestSerializeEditedClsnBoxRemovedChangesTheCountAndDeletesItsLineOnly(t *testing.T) {
+	src := "[Begin Action 0]\nClsn2: 3 ;decl\n Clsn2 [0] = 1,2,3,4 ;keep\n Clsn2[1] = 5,6,7,8\n Clsn2[2] = 9,9,9,9 ;last\n0,0, 0,0, 5 ;f\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].Frames[0].Clsn2 = a[0].Frames[0].Clsn2[:2]
+		return a
+	})
+	want := "[Begin Action 0]\nClsn2: 2 ;decl\n Clsn2 [0] = 1,2,3,4 ;keep\n Clsn2[1] = 5,6,7,8\n0,0, 0,0, 5 ;f\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedClsnBoxAddedToADeclaredEmptyBlockKeepsTheDeclarationComment(t *testing.T) {
+	src := "[Begin Action 0]\nClsn1: 0 ;none\n0,0, 0,0, 5 ;f\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].Frames[0].Clsn1 = []ClsnBox{{1, 2, 3, 4}}
+		return a
+	})
+	want := "[Begin Action 0]\nClsn1: 1 ;none\n Clsn1[0] = 1,2,3,4\n0,0, 0,0, 5 ;f\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedFrameReadingTheDefaultGetsABlockOfItsOwn(t *testing.T) {
 	src := "[Begin Action 0]\nClsn2Default: 1\n Clsn2[0] = 1,1,2,2\n0,0, 0,0, 5\n0,1, 0,0, 5\n\n[Begin Action 1]\n1,0, 0,0, 5 ;y\n"
 	got := editedOutput(t, src, func(a []Animation) []Animation {
 		a[0].Frames[0].Clsn2 = []ClsnBox{{3, 3, 4, 4}}
 		return a
 	})
-	want := "[Begin Action 0]\nClsn2: 1\n Clsn2[0] = 3,3,4,4\n0,0, 0,0, 5\nClsn2: 1\n Clsn2[0] = 1,1,2,2\n0,1, 0,0, 5\n\n[Begin Action 1]\n1,0, 0,0, 5 ;y\n"
+	want := "[Begin Action 0]\nClsn2Default: 1\n Clsn2[0] = 1,1,2,2\nClsn2: 1\n Clsn2[0] = 3,3,4,4\n0,0, 0,0, 5\n0,1, 0,0, 5\n\n[Begin Action 1]\n1,0, 0,0, 5 ;y\n"
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}

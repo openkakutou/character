@@ -392,6 +392,31 @@ const roundTrippedCommandFile = JSON.parse(roundTripReloadResult.commandFile ?? 
 assert(roundTrippedCommandFile?.commands?.[0]?.name === "QCF_a_renamed", `round trip: edited command name persists (got: ${roundTrippedCommandFile?.commands?.[0]?.name})`);
 assert(roundTrippedCommandFile?.remap?.a === "a", "round trip: unedited fields (remap) are unchanged");
 
+// A Shift-JIS name goes through JSON as U+FFFD: editing another command's time
+// must still write the name back as the original bytes, and no other byte changes.
+const sjisPrefix = Buffer.from('[Command]\nname = "');
+const sjisName = Buffer.from([0x82, 0xa0]);
+const sjisCmdBytes = new Uint8Array(
+	Buffer.concat([sjisPrefix, sjisName, Buffer.from('"\ncommand = a\ntime = 1\n\n[Command]\nname = "b"\ncommand = b\ntime = 1\n')]),
+);
+const sjisLoaded = globalThis.OpenKakutouCharacter.loadCmd(sjisCmdBytes);
+assert(sjisLoaded.error === null, `loadCmd (Shift-JIS name) reports no error (got: ${sjisLoaded.error})`);
+const sjisEdited = JSON.parse(sjisLoaded.commandFile);
+sjisEdited.commands[1].time = 2;
+const sjisSaved = globalThis.OpenKakutouCharacter.saveCmd(sjisCmdBytes, JSON.stringify(sjisEdited));
+assert(sjisSaved.error === null, `saveCmd (Shift-JIS name) reports no error (got: ${sjisSaved.error})`);
+const sjisWant = Buffer.from(Buffer.from(sjisCmdBytes).toString("latin1").replace("command = b\ntime = 1", "command = b\ntime = 2"), "latin1");
+assert(Buffer.from(sjisSaved.bytes).equals(sjisWant), "saveCmd (Shift-JIS name) changes the edited line only and keeps the name's bytes");
+
+// A name the file cannot hold is an error naming the field, not a silent change.
+const unreadable = JSON.parse(sjisLoaded.commandFile);
+unreadable.commands[1].name = "two\nlines";
+const unreadableResult = globalThis.OpenKakutouCharacter.saveCmd(sjisCmdBytes, JSON.stringify(unreadable));
+assert(
+	unreadableResult.bytes === null && typeof unreadableResult.error === "string" && unreadableResult.error.includes("commands[1].name"),
+	`saveCmd (name with a line break) names the field in its error (got: ${unreadableResult.error})`,
+);
+
 // The module must still respond correctly after loadCmd errors too.
 const afterLoadCmdErrorResult = globalThis.OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes);
 assert(afterLoadCmdErrorResult.error === null, "module still works after a prior loadCmd error");

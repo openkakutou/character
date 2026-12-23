@@ -42,6 +42,7 @@ func SerializeDef(original []byte, info def.CharacterInfo) ([]byte, error) {
 
 		baseline := doc.Info
 		normalizeCharacterInfoForJSON(&baseline)
+		restoreLostBytes(reflect.ValueOf(baseline), reflect.ValueOf(&edited).Elem())
 
 		if reflect.DeepEqual(baseline, edited) {
 			var buf bytes.Buffer
@@ -55,12 +56,20 @@ func SerializeDef(original []byte, info def.CharacterInfo) ([]byte, error) {
 		if err := doc.SerializeEdited(&buf, edited); err != nil {
 			return nil, fmt.Errorf("character: applying edits to original character definition: %w", err)
 		}
+		err = checkReadBack("character definition", buf.Bytes(), readDef, edited)
+		if err != nil {
+			return nil, err
+		}
 		return buf.Bytes(), nil
 	}
 
 	var buf bytes.Buffer
 	if err := def.Serialize(&buf, edited); err != nil {
 		return nil, fmt.Errorf("character: serializing new character definition: %w", err)
+	}
+	err := checkReadBack("character definition", buf.Bytes(), readDef, edited)
+	if err != nil {
+		return nil, err
 	}
 	return buf.Bytes(), nil
 }
@@ -83,6 +92,7 @@ func SerializeAir(original []byte, animations []air.Animation) ([]byte, error) {
 		}
 
 		baseline := normalizeAnimationsForJSON(doc.Animations)
+		restoreLostBytes(reflect.ValueOf(baseline), reflect.ValueOf(&edited).Elem())
 
 		if reflect.DeepEqual(baseline, edited) {
 			var buf bytes.Buffer
@@ -96,12 +106,20 @@ func SerializeAir(original []byte, animations []air.Animation) ([]byte, error) {
 		if err := doc.SerializeEdited(&buf, edited); err != nil {
 			return nil, fmt.Errorf("character: applying edits to original animation file: %w", err)
 		}
+		err = checkReadBack("animation file", buf.Bytes(), readAir, edited)
+		if err != nil {
+			return nil, err
+		}
 		return buf.Bytes(), nil
 	}
 
 	var buf bytes.Buffer
 	if err := air.Serialize(&buf, edited); err != nil {
 		return nil, fmt.Errorf("character: serializing new animation file: %w", err)
+	}
+	err := checkReadBack("animation file", buf.Bytes(), readAir, edited)
+	if err != nil {
+		return nil, err
 	}
 	return buf.Bytes(), nil
 }
@@ -139,6 +157,7 @@ func SerializeCns(original []byte, states []cns.StateDef) ([]byte, error) {
 		}
 
 		baseline := normalizeStateDefsForJSON(doc.StateDefs)
+		restoreLostBytes(reflect.ValueOf(baseline), reflect.ValueOf(&edited).Elem())
 
 		if reflect.DeepEqual(baseline, edited) {
 			var buf bytes.Buffer
@@ -152,12 +171,20 @@ func SerializeCns(original []byte, states []cns.StateDef) ([]byte, error) {
 		if err := doc.SerializeEdited(&buf, edited); err != nil {
 			return nil, fmt.Errorf("character: applying edits to original combat logic file: %w", err)
 		}
+		err = checkReadBack("combat logic file", buf.Bytes(), readCns, edited)
+		if err != nil {
+			return nil, err
+		}
 		return buf.Bytes(), nil
 	}
 
 	var buf bytes.Buffer
 	if err := cns.Serialize(&buf, edited); err != nil {
 		return nil, fmt.Errorf("character: serializing new combat logic file: %w", err)
+	}
+	err := checkReadBack("combat logic file", buf.Bytes(), readCns, edited)
+	if err != nil {
+		return nil, err
 	}
 	return buf.Bytes(), nil
 }
@@ -195,6 +222,7 @@ func SerializeCmd(original []byte, file cmd.CommandFile) ([]byte, error) {
 		}
 
 		baseline := normalizeCommandFileForJSON(doc.File)
+		restoreLostBytes(reflect.ValueOf(baseline), reflect.ValueOf(&edited).Elem())
 
 		if reflect.DeepEqual(baseline, edited) {
 			var buf bytes.Buffer
@@ -208,12 +236,20 @@ func SerializeCmd(original []byte, file cmd.CommandFile) ([]byte, error) {
 		if err := doc.SerializeEdited(&buf, edited); err != nil {
 			return nil, fmt.Errorf("character: applying edits to original command file: %w", err)
 		}
+		err = checkReadBack("command file", buf.Bytes(), readCmd, edited)
+		if err != nil {
+			return nil, err
+		}
 		return buf.Bytes(), nil
 	}
 
 	var buf bytes.Buffer
 	if err := cmd.Serialize(&buf, edited); err != nil {
 		return nil, fmt.Errorf("character: serializing new command file: %w", err)
+	}
+	err := checkReadBack("command file", buf.Bytes(), readCmd, edited)
+	if err != nil {
+		return nil, err
 	}
 	return buf.Bytes(), nil
 }
@@ -308,4 +344,37 @@ func normalizeCharacterInfoForJSON(info *def.CharacterInfo) {
 	if info.Palettes == nil {
 		info.Palettes = []string{}
 	}
+}
+
+// readDef, readAir, readCns and readCmd read saved text again, for checkReadBack.
+func readDef(saved []byte) (def.CharacterInfo, error) {
+	doc, err := def.ParseDocument(bytes.NewReader(saved))
+	if err != nil {
+		return def.CharacterInfo{}, err
+	}
+	return doc.Info, nil
+}
+
+func readAir(saved []byte) ([]air.Animation, error) {
+	doc, err := air.ParseDocument(bytes.NewReader(saved))
+	if err != nil {
+		return nil, err
+	}
+	return doc.Animations, nil
+}
+
+func readCns(saved []byte) ([]cns.StateDef, error) {
+	doc, err := cns.ParseDocument(bytes.NewReader(saved))
+	if err != nil {
+		return nil, err
+	}
+	return doc.StateDefs, nil
+}
+
+func readCmd(saved []byte) (cmd.CommandFile, error) {
+	doc, err := cmd.ParseDocument(bytes.NewReader(saved))
+	if err != nil {
+		return cmd.CommandFile{}, err
+	}
+	return doc.File, nil
 }

@@ -136,8 +136,10 @@ type textEdit struct {
 //     the trailing ";comment" and the line ending are kept. Flip/Blend
 //     missing from the line are appended after its last field. A box value change in an explicit per-frame
 //     Clsn1:/Clsn2: block rewrites only that "ClsnN[i] = ..." line in place;
-//     a box count change rewrites only that block (the declaration keeps its
-//     trailing comment). A deleted frame loses its frame line and its own
+//     a box count change changes the count on the declaration line and
+//     adds or deletes box lines at the end of the block, every other line of
+//     the block keeping its text (the block is rewritten whole only when it
+//     is not one line per box right under its declaration, or ends up empty). A deleted frame loses its frame line and its own
 //     explicit blocks, never shared Default lines. An inserted frame goes
 //     right after its predecessor frame's line (or before the first frame),
 //     with explicit blocks only where its boxes differ from the Default in
@@ -145,11 +147,13 @@ type textEdit struct {
 //     marker after the last frame is never written (as in Serialize).
 //     Interpolate lines and comments stay where they are.
 //   - The whole action is regenerated with Serialize's text (keeping its
-//     leading comments) when the patch is ambiguous: boxes inherited from a
-//     Clsn1Default/Clsn2Default change, the Loopstart marker must move while
+//     leading comments) when the patch is ambiguous: the Loopstart marker must move while
 //     the frame count also changes, or the action has several markers or
 //     stacked/dangling explicit blocks. Interpolate lines and Clsn defaults
 //     inside it are then not carried over.
+//   - A frame that reads a Clsn1Default/Clsn2Default and whose boxes change
+//     gets an explicit "ClsnN:" block of its own just above its line; the
+//     other frames keep reading the Default.
 //   - A "Copy Action N" block stays verbatim while that action is unchanged,
 //     even when its target changes; an edit of the copy action itself
 //     regenerates it as explicit frames. A copy Parse drops (missing target,
@@ -365,6 +369,90 @@ func (v *editEnv) defaultBetween(from, to int) bool {
 	return false
 }
 
+// boxLineEdit rewrites the "ClsnN[i] = l,t,r,b" source line ln for box b,
+// keeping what comes before the values and the trailing comment. It reports
+// false when there is no such line to rewrite.
+func (v *editEnv) boxLineEdit(ln int, b ClsnBox) (textEdit, bool) {
+	if ln < 0 {
+		return textEdit{}, false // the slot has no line to rewrite
+	}
+	head, tail := splitTail(v.lines[ln])
+	eq := strings.IndexByte(head, '=')
+	if eq < 0 {
+		return textEdit{}, false
+	}
+	after := head[eq+1:]
+	space := after[:len(after)-len(strings.TrimLeft(after, " \t"))]
+	text := fmt.Sprintf("%s%s%d,%d,%d,%d%s", head[:eq+1], space, b.Left, b.Top, b.Right, b.Bottom, tail)
+	return textEdit{v.off(ln), v.off(ln + 1), text}, true
+}
+
+// blockRewrite replaces the whole explicit block blk with the text of newB,
+// keeping the trailing ";comment" of its declaration line.
+func (v *editEnv) blockRewrite(blk *blockSpan, name string, newB, def []ClsnBox) textEdit {
+	text := v.blockText(name, newB, def)
+	if _, tail := splitTail(v.lines[blk.decl]); text != "" {
+		comment := strings.TrimRight(tail, "\r\n")
+		if comment != "" {
+			first := strings.Index(text, v.eol)
+			text = text[:first] + comment + text[first:]
+		}
+	}
+	return textEdit{v.off(blk.decl), v.off(blk.decl + blk.count + 1), text}
+}
+
+// countChangeEdits turns the explicit block blk from oldB into newB (not
+// empty) by changing the count on its declaration line, the box lines whose
+// value changed, and by adding or deleting the box lines at its end; every
+// other line of the block keeps its text. It reports false when the block is
+// not one line per box right under its declaration.
+func (v *editEnv) countChangeEdits(blk *blockSpan, name string, oldB, newB []ClsnBox) ([]textEdit, bool) {
+	if blk.count != len(oldB) || len(blk.lines) != len(oldB) {
+		return nil, false
+	}
+	for i, ln := range blk.lines {
+		if ln != blk.decl+1+i {
+			return nil, false
+		}
+	}
+	head, tail := splitTail(v.lines[blk.decl])
+	colon := strings.IndexByte(head, ':')
+	if colon < 0 {
+		return nil, false
+	}
+	after := head[colon+1:]
+	if n, err := strconv.Atoi(strings.TrimSpace(after)); err != nil || n != len(oldB) {
+		return nil, false
+	}
+	space := after[:len(after)-len(strings.TrimLeft(after, " \t"))]
+	var out []textEdit
+	declText := head[:colon+1] + space + strconv.Itoa(len(newB)) + tail
+	out = append(out, textEdit{v.off(blk.decl), v.off(blk.decl + 1), declText})
+	for i := 0; i < min(len(oldB), len(newB)); i++ {
+		if oldB[i] == newB[i] {
+			continue
+		}
+		edit, ok := v.boxLineEdit(blk.lines[i], newB[i])
+		if !ok {
+			return nil, false
+		}
+		out = append(out, edit)
+	}
+	end := blk.decl + blk.count + 1
+	if len(newB) < len(oldB) {
+		out = append(out, textEdit{v.off(blk.decl + 1 + len(newB)), v.off(end), ""})
+	}
+	var added strings.Builder
+	for i := len(oldB); i < len(newB); i++ {
+		b := newB[i]
+		fmt.Fprintf(&added, " %s[%d] = %d,%d,%d,%d%s", name, i, b.Left, b.Top, b.Right, b.Bottom, v.eol)
+	}
+	if added.Len() > 0 {
+		out = append(out, textEdit{v.off(end), v.off(end), added.String()})
+	}
+	return out, true
+}
+
 // patchAction computes in-place edits turning action old into nu. It
 // reports false when the change is ambiguous and the action must be
 // regenerated instead.
@@ -500,11 +588,9 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 			}
 			blk := fs.blocks[t]
 			switch {
-			case blk == nil && len(fs.def[t]) > 0:
-				// shortcut: boxes inherited from a Clsn*Default change as a
-				// regeneration of the action, upgrade by splitting the default.
-				return nil, false, nil
 			case blk == nil:
+				// The frame has no block of its own (it has none, or it reads
+				// the Default): it gets one, which only this frame reads.
 				at := v.off(fs.line)
 				edits = append(edits, textEdit{at, at, v.blockText(name, newB, fs.def[t])})
 			case len(oldB) == len(newB):
@@ -512,31 +598,20 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 					if oldB[i] == newB[i] {
 						continue
 					}
-					ln := blk.lines[i]
-					if ln < 0 {
-						return nil, false, nil // the slot has no line to rewrite
-					}
-					head, tail := splitTail(v.lines[ln])
-					eq := strings.IndexByte(head, '=')
-					if eq < 0 {
+					edit, ok := v.boxLineEdit(blk.lines[i], newB[i])
+					if !ok {
 						return nil, false, nil
 					}
-					after := head[eq+1:]
-					space := after[:len(after)-len(strings.TrimLeft(after, " \t"))]
-					b := newB[i]
-					text := fmt.Sprintf("%s%s%d,%d,%d,%d%s", head[:eq+1], space, b.Left, b.Top, b.Right, b.Bottom, tail)
-					edits = append(edits, textEdit{v.off(ln), v.off(ln + 1), text})
+					edits = append(edits, edit)
 				}
+			case len(newB) > 0:
+				blockEdits, ok := v.countChangeEdits(blk, name, oldB, newB)
+				if !ok {
+					blockEdits = []textEdit{v.blockRewrite(blk, name, newB, fs.def[t])}
+				}
+				edits = append(edits, blockEdits...)
 			default:
-				text := v.blockText(name, newB, fs.def[t])
-				if _, tail := splitTail(v.lines[blk.decl]); text != "" {
-					// keep the declaration line's trailing ";comment"
-					if comment := strings.TrimRight(tail, "\r\n"); comment != "" {
-						first := strings.Index(text, v.eol)
-						text = text[:first] + comment + text[first:]
-					}
-				}
-				edits = append(edits, textEdit{v.off(blk.decl), v.off(blk.decl + blk.count + 1), text})
+				edits = append(edits, v.blockRewrite(blk, name, newB, fs.def[t]))
 			}
 		}
 	}
