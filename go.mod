@@ -2,7 +2,7 @@ module github.com/openkakutou/character
 
 go 1.26.1
 
-require github.com/openkakutou/sff v0.10.4
+require github.com/openkakutou/sff v0.11.0
 
 require github.com/openkakutou/snd v0.7.2
 

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-23
+
+### Changed
+- Opening an SFF v1 sheet over 100 MB takes about 0.2 s in a browser instead of 4 to 6 s (sff v0.11.0). One image that cannot be decoded no longer refuses its whole sheet: the error comes when that sprite is shown.
+
 ## [0.34.0] - 2026-12-22
 
 ### Added
@@ -396,7 +401,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `.sff` v1 sprites can now have their actual decoded pixel data resolved through the same public API as their palette, so a caller can get a sprite's real image, not just its dimensions; validated against real, unmodified MUGEN/Ikemen character files rather than only hand-built test data, which surfaced and fixed two long-standing decoding inaccuracies for real files — a sprite whose stored "linked sprite" reference points at itself or a later sprite now correctly falls back to its own image instead of misreading unrelated data, and a sprite's own color palette is now located correctly for every real file layout, not just the common case; a sprite with a corrupted or nonsensical declared size now falls back to a blank placeholder image instead of risking a crash
 - A character (name, animations, sprites, combat logic) can now be loaded directly in a web browser, no local Go installation required: tagging a new release automatically publishes a downloadable WebAssembly build of the library alongside the small glue file it needs to run
 
-[Unreleased]: https://github.com/openkakutou/character/compare/v0.34.0...HEAD
+[Unreleased]: https://github.com/openkakutou/character/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/openkakutou/character/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/openkakutou/character/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/openkakutou/character/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/openkakutou/character/compare/v0.31.1...v0.32.0
