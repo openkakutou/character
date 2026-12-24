@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `LoadFSLazySounds` and `Character.Sound`: the sounds are listed from the .snd file's index at load and each is decoded the first time it is asked for; a broken sound's `Error` shows then, not at load.
+
+### Changed
+
+- Files of known size (sprite sheet headers of a file with `ReadAt`, sound and state files) are no longer read through `io.ReadAll`'s growing buffer; a sprite sheet is not read whole to read its headers.
+
 ## [0.36.1] - 2026-12-24
 
 ### Fixed

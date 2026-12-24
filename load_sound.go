@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"sync"
 
 	"github.com/openkakutou/snd"
 )
@@ -138,4 +139,105 @@ func groupSounds(sounds []Sound) []SoundGroup {
 		groups[i] = SoundGroup{Index: g, Sounds: byGroup[g]}
 	}
 	return groups
+}
+
+// lazySounds holds a .snd file's bytes and index, to decode one sound when it
+// is first asked for (Character.Sound).
+type lazySounds struct {
+	data         []byte
+	context      string
+	v2           bool
+	v1Table      *snd.V1SoundTable
+	v2Table      *snd.V2SoundTable
+	openExternal snd.ExternalAudioOpener
+
+	mu      sync.Mutex
+	decoded map[[2]int]Sound
+}
+
+// indexSoundGroups reads only the index of a .snd file (v1 or v2): the groups
+// it returns list every (Group, Sample) with no PCM, and the lazySounds
+// decodes a sound when asked. The failures decodeSoundGroups reports for the
+// whole file (too short, not a .snd, an index that does not parse) are
+// reported here, at load; a sound's own decoding failure is reported by Sound.
+func indexSoundGroups(data []byte, context string, openExternal snd.ExternalAudioOpener) ([]SoundGroup, *lazySounds, error) {
+	if len(data) < sndHeaderPeekSize {
+		return nil, nil, fmt.Errorf("character: sound file %q: too short to be a valid .snd file", context)
+	}
+	if sig := string(data[0:sndVersionByteOffset]); sig != sndSignature {
+		return nil, nil, fmt.Errorf("character: sound file %q: not a .snd file (unexpected signature %q)", context, sig)
+	}
+	lazy := &lazySounds{data: data, context: context, openExternal: openExternal, decoded: map[[2]int]Sound{}}
+	r := bytes.NewReader(data)
+	var sounds []Sound
+	if data[sndVersionByteOffset] == sndVersion2Marker {
+		table, err := snd.ParseV2(r)
+		if err != nil {
+			return nil, nil, fmt.Errorf("character: parsing sound file %q: %w", context, err)
+		}
+		lazy.v2, lazy.v2Table = true, table
+		for _, e := range table.Sounds {
+			sounds = append(sounds, Sound{Group: e.Group, Sample: e.Sample})
+		}
+	} else {
+		table, err := snd.ParseV1(r)
+		if err != nil {
+			return nil, nil, fmt.Errorf("character: parsing sound file %q: %w", context, err)
+		}
+		lazy.v1Table = table
+		for _, e := range table.Sounds {
+			sounds = append(sounds, Sound{Group: e.Group, Sample: e.Sample})
+		}
+	}
+	return groupSounds(sounds), lazy, nil
+}
+
+// decode decodes the sound (group, sample), once; a failure is the Sound's
+// Error, as a whole-file decode would have set it.
+func (l *lazySounds) decode(group, sample int) Sound {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	key := [2]int{group, sample}
+	if s, ok := l.decoded[key]; ok {
+		return s
+	}
+	r := bytes.NewReader(l.data)
+	var decoded *snd.DecodedSound
+	var err error
+	if l.v2 {
+		decoded, err = snd.DecodeV2Sound(r, l.v2Table, group, sample, l.openExternal)
+	} else {
+		decoded, err = snd.DecodeV1Sound(r, l.v1Table, group, sample)
+	}
+	var s Sound
+	if err != nil {
+		s = undecodableSound(group, sample, l.context, err)
+	} else {
+		s = toSound(group, sample, decoded)
+	}
+	l.decoded[key] = s
+	return s
+}
+
+// Sound returns the sound (group, sample) of the character with its PCM
+// decoded, and false when the character has no such sound. For a character
+// loaded with LoadFSLazySounds the sound is decoded now, the first time, and
+// a failure to decode it is the returned Sound's Error; for any other the
+// sound is the one in Sounds.
+func (c *Character) Sound(group, sample int) (Sound, bool) {
+	for _, g := range c.Sounds {
+		if g.Index != group {
+			continue
+		}
+		for _, s := range g.Sounds {
+			if s.Sample != sample {
+				continue
+			}
+			if c.lazySounds != nil {
+				return c.lazySounds.decode(group, sample), true
+			}
+			return s, true
+		}
+	}
+	return Sound{}, false
 }

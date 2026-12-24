@@ -81,6 +81,9 @@ type Character struct {
 	// empty (rather than an error) for a character with no SoundFile
 	// declared at all — see .vibe/decisions/029.
 	Sounds []SoundGroup `json:"sounds"`
+	// lazySounds is set when the sounds were loaded with LoadFSLazySounds:
+	// Sounds then holds no PCM and Sound decodes on demand.
+	lazySounds *lazySounds
 	// Commands is the character's parsed input command file, resolved from
 	// CommandFile (Load) or the cmdBytes argument (LoadBytes). It is the
 	// normalized empty value (no nil slice/map) when no .cmd was declared or
