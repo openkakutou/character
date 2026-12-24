@@ -230,12 +230,7 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 		}
 	}
 
-	sort.SliceStable(movelists, func(i, j int) bool {
-		if movelists[i].Index != movelists[j].Index {
-			return movelists[i].Index < movelists[j].Index
-		}
-		return isBareMovelistKey(movelists[i].Key) && !isBareMovelistKey(movelists[j].Key)
-	})
+	sort.SliceStable(movelists, func(i, j int) bool { return movelistBefore(movelists[i], movelists[j]) })
 	info.Movelists = movelists
 
 	return info, nil
@@ -265,6 +260,14 @@ func movelistRef(key, value string) (MovelistRef, bool) {
 		return MovelistRef{}, false
 	}
 	return MovelistRef{Key: key, Index: index, File: value}, true
+}
+
+// movelistBefore is the order Parse lists move lists in: by index, the bare key first.
+func movelistBefore(a, b MovelistRef) bool {
+	if a.Index != b.Index {
+		return a.Index < b.Index
+	}
+	return isBareMovelistKey(a.Key) && !isBareMovelistKey(b.Key)
 }
 
 // isBareMovelistKey reports whether key is "movelist" without an index, which

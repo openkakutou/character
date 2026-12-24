@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 ---
 # `.def` versions and move lists are written
 
@@ -9,5 +9,8 @@ Found by the audit of 2026-11-21 (high). `MugenVersion` / `IkemenVersion` are pa
 🔒 MUST: Ikemen GO behaviour (roadmap decision `038`).
 
 ## Acceptance Criteria
-- [ ] Both versions are written by `Serialize` and patched by `SerializeEdited`, with round-trip tests
-- [ ] Move lists are cloned and written the same way on both paths
+- [x] Both versions are written by `Serialize` and patched by `SerializeEdited`, with round-trip tests
+- [x] Move lists are cloned and written the same way on both paths
+
+## Notes
+Done 2026-12-24 (decision 041): `Serialize` writes both versions; `SerializeEdited` patches versions, `intro.storyboard`/`ending.storyboard` (the `[Arcade]` section is indexed and created when missing) and the move lists (changed in place, added after the last key of `[Files]`, removed); `cloneInfo` copies them. `localcoord` is still read-only on purpose (a sent back value leaves the line as written).

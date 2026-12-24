@@ -18,7 +18,7 @@ import (
 func TestCorpus_Storyboards_EveryResolvableStoryboardParses(t *testing.T) {
 	root := filepath.Join(os.Getenv("HOME"), "workspace", "ikemen-quick-versus", "chars")
 	if _, err := os.Stat(root); err != nil {
-		t.Skip("ikemen-quick-versus corpus not found")
+		skipOrFailWithoutCorpus(t, "ikemen-quick-versus corpus not found")
 	}
 
 	fsys := os.DirFS(root)

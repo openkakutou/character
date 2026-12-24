@@ -277,3 +277,37 @@ func TestSerialize_WritesEveryHeaderField_SoReparsedWrittenListsThemAll(t *testi
 		t.Errorf("Written[ctrl] = %q, want 0: a fresh Serialize writes ctrl even when the source omitted it", got)
 	}
 }
+
+func TestSerialize_TriggerAllAndGroups_AreWrittenAsParsed(t *testing.T) {
+	src := "[Statedef 0]\n\n[State 0, a]\ntype = Null\ntriggerall = A\ntrigger1 = B\ntrigger1 = C\ntrigger2 = D\n"
+	states, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Serialize(&out, states); err != nil {
+		t.Fatal(err)
+	}
+	want := "triggerall = A\ntrigger1 = B\ntrigger1 = C\ntrigger2 = D\n"
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("got %q, want it to contain %q", out.String(), want)
+	}
+	again, err := Parse(strings.NewReader(out.String()))
+	if err != nil || !reflect.DeepEqual(again[0].Controllers[0].TriggerGroups, states[0].Controllers[0].TriggerGroups) ||
+		!reflect.DeepEqual(again[0].Controllers[0].TriggerAll, states[0].Controllers[0].TriggerAll) {
+		t.Fatalf("groups differ after a round trip: %+v, %v", again, err)
+	}
+}
+
+func TestSerialize_TriggersChangedByTheEditor_AreWrittenAsNumberedLines(t *testing.T) {
+	src := "[Statedef 0]\n\n[State 0, a]\ntype = Null\ntriggerall = A\ntrigger1 = B\n"
+	states, _ := Parse(strings.NewReader(src))
+	states[0].Controllers[0].Triggers = []string{"X", "Y"} // the lines of the model are stale now
+	var out bytes.Buffer
+	if err := Serialize(&out, states); err != nil {
+		t.Fatal(err)
+	}
+	if want := "trigger1 = X\ntrigger2 = Y\n"; !strings.Contains(out.String(), want) {
+		t.Fatalf("got %q, want it to contain %q", out.String(), want)
+	}
+}

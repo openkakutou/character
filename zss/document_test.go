@@ -113,12 +113,12 @@ noop{}
 
 func TestParseDocument_IkemenGOData_RoundTripsByteExact(t *testing.T) {
 	dir := os.Getenv("IKEMEN_GO_DATA_DIR")
-	if dir == "" {
-		dir = "/home/neolao/workspace/ikemen-quick-versus/.engine/Ikemen_GO/data"
-	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.zss"))
-	if len(files) == 0 {
-		t.Skipf("no .zss files in %s (set IKEMEN_GO_DATA_DIR)", dir)
+	if dir == "" || len(files) == 0 {
+		if os.Getenv("CHARACTER_CORPUS_REQUIRED") != "" {
+			t.Fatalf("no .zss files in %q (set IKEMEN_GO_DATA_DIR), and CHARACTER_CORPUS_REQUIRED is set", dir)
+		}
+		t.Skipf("no .zss files in %q (set IKEMEN_GO_DATA_DIR)", dir)
 	}
 	symbolic := 0
 	for _, f := range files {

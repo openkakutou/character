@@ -141,15 +141,21 @@ func Parse(r io.Reader) (Script, error) {
 // or feeds the header (item 081). Returns an error if the input ends before
 // a closing "]" is found.
 func readHeaderText(scanner *bufio.Scanner, first string, lineNumber *int) (string, error) {
-	text := headerLineText(first)
-	for !strings.HasSuffix(text, "]") {
+	// the pieces are joined once at the end: a header that never closes would otherwise
+	// copy the whole text again for each line of the rest of the file
+	piece := headerLineText(first)
+	var text strings.Builder
+	text.WriteString(piece)
+	for !strings.HasSuffix(piece, "]") {
 		if !scanner.Scan() {
-			return "", fmt.Errorf("unterminated block header %q", text)
+			return "", fmt.Errorf("unterminated block header %.60q", text.String())
 		}
 		*lineNumber++
-		text += " " + headerLineText(scanner.Text())
+		piece = headerLineText(scanner.Text())
+		text.WriteString(" ")
+		text.WriteString(piece)
 	}
-	return text, nil
+	return text.String(), nil
 }
 
 // headerLineText returns one physical line of a block header with its "#"

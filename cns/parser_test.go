@@ -825,3 +825,18 @@ func TestParse_TextAfterTheStatedefNumberIsIgnored(t *testing.T) {
 		t.Errorf("states = %+v, want 1051, 20005 and -3", states)
 	}
 }
+
+func TestParse_TriggerFarPastTheLastGroup_DoesNotFillThousandsOfEmptyGroups(t *testing.T) {
+	src := "[Statedef 0]\n[State 0, a]\ntype = Null\ntrigger1 = 1\ntrigger65536 = 1\n"
+	states, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := states[0].Controllers[0]
+	if len(c.TriggerGroups) != 1 {
+		t.Errorf("TriggerGroups has %d groups, want 1", len(c.TriggerGroups))
+	}
+	if len(c.Triggers) != 2 || len(c.TriggerLines) != 2 || c.TriggerLines[1].Group != 65536 {
+		t.Errorf("the line is lost: Triggers %v, TriggerLines %+v", c.Triggers, c.TriggerLines)
+	}
+}

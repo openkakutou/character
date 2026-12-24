@@ -42,6 +42,7 @@ func main() {
 		"saveCmd":        js.FuncOf(saveCmd),
 		"saveZss":        js.FuncOf(saveZss),
 		"saveSff":        js.FuncOf(saveSff),
+		"stateSpans":     js.FuncOf(stateSpans),
 	}))
 
 	// Registering js.FuncOf callbacks does not keep the Go runtime alive on
@@ -235,6 +236,45 @@ func loadCmdResult(commandFileJSON []byte, err error) map[string]any {
 		return map[string]any{"commandFile": nil, "error": err.Error()}
 	}
 	return map[string]any{"commandFile": string(commandFileJSON), "error": nil}
+}
+
+// stateSpans is OpenKakutouCharacter.stateSpans(bytes) as seen from JS: bytes is a Uint8Array holding a
+// .cns or .cmd file (the bytes of the file, or those saveCns/saveCmd returned). It returns { spans, error }:
+// spans is an array of cns.Span (kind, number, index, headerLine, startLine, endLine, 1-based and inclusive),
+// null on error.
+func stateSpans(this js.Value, args []js.Value) any {
+	return guard.Recover("stateSpans", func(err error) any { return stateSpansResult(nil, err) }, func() any {
+		if len(args) != 1 {
+			return stateSpansResult(nil, fmt.Errorf("OpenKakutouCharacter.stateSpans: expected 1 argument (bytes), got %d", len(args)))
+		}
+		data, err := bytesFromJS(args[0])
+		if err != nil {
+			return stateSpansResult(nil, fmt.Errorf("OpenKakutouCharacter.stateSpans: bytes: %w", err))
+		}
+		spans, err := cns.StateSpans(data)
+		if err != nil {
+			return stateSpansResult(nil, err)
+		}
+		if spans == nil {
+			spans = []cns.Span{}
+		}
+		raw, err := json.Marshal(spans)
+		if err != nil {
+			return stateSpansResult(nil, fmt.Errorf("OpenKakutouCharacter.stateSpans: encoding result as JSON: %w", err))
+		}
+		var plain any
+		if err := json.Unmarshal(raw, &plain); err != nil {
+			return stateSpansResult(nil, fmt.Errorf("OpenKakutouCharacter.stateSpans: %w", err))
+		}
+		return stateSpansResult(plain, nil)
+	})
+}
+
+func stateSpansResult(spans any, err error) map[string]any {
+	if err != nil {
+		return map[string]any{"spans": nil, "error": err.Error()}
+	}
+	return map[string]any{"spans": spans, "error": nil}
 }
 
 // resolveSprites is

@@ -199,10 +199,16 @@ func (d *Document) serializeEdited(w io.Writer, animations []Animation) error {
 	return nil
 }
 
+// maxAlignCells bounds the LCS table (n*m cells): above it the items are paired by position.
+const maxAlignCells = 4_000_000
+
 // lcsPairs returns the (a, b) index pairs of a longest common subsequence
 // of two lists of lengths n and m, where same(i, j) tells whether a[i] and
 // b[j] are the same element.
 func lcsPairs(n, m int, same func(i, j int) bool) [][2]int {
+	if n*m > maxAlignCells {
+		return nil // too large for the table: the items are paired by position
+	}
 	dp := make([][]int, n+1)
 	for i := range dp {
 		dp[i] = make([]int, m+1)

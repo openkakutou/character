@@ -99,12 +99,26 @@ func headerEqual(a, b Block) bool {
 		slices.Equal(a.Params, b.Params) && slices.Equal(a.Ret, b.Ret)
 }
 
+// maxAlignCells bounds the LCS table (n*m cells): above it the items are paired by position.
+const maxAlignCells = 4_000_000
+
 // alignBlocks returns, for each baseline block, the index of the edited
 // block it maps to (-1 when deleted) and, for each edited block, whether it
 // is matched to a baseline one. Anchors come from an LCS on identity keys;
 // the unmatched runs between anchors are paired positionally.
 func alignBlocks(base, edited []Block) (pair []int, matched []bool) {
 	n, m := len(base), len(edited)
+	if n*m > maxAlignCells {
+		pair = make([]int, n)
+		matched = make([]bool, m)
+		for i := range pair {
+			pair[i] = -1
+			if i < m {
+				pair[i], matched[i] = i, true
+			}
+		}
+		return pair, matched
+	}
 	lcs := make([][]int, n+1)
 	for i := range lcs {
 		lcs[i] = make([]int, m+1)
@@ -163,6 +177,14 @@ func diffLines(base, want []string, eol string) []string {
 		suf++
 	}
 	a, b := cmp[pre:len(cmp)-suf], want[pre:len(want)-suf]
+	if len(a)*len(b) > maxAlignCells {
+		// too large for the table: the middle is replaced whole
+		out := append([]string{}, base[:pre]...)
+		for _, l := range b {
+			out = append(out, l+eol)
+		}
+		return append(out, base[len(base)-suf:]...)
+	}
 	lcs := make([][]int, len(a)+1)
 	for i := range lcs {
 		lcs[i] = make([]int, len(b)+1)

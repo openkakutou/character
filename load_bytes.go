@@ -133,33 +133,10 @@ func LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte
 		return data, nil
 	})
 
-	c := &Character{
-		Name:             info.Name,
-		Author:           info.Author,
-		MugenVersion:     info.MugenVersion,
-		IkemenVersion:    info.IkemenVersion,
-		LocalCoordWidth:  info.LocalCoordWidth,
-		LocalCoordHeight: info.LocalCoordHeight,
-		SpriteFile:       info.SpriteFile,
-		Model:            info.Model,
-		AnimationFile:    info.AnimationFile,
-		SoundFile:        info.SoundFile,
-		CommandFile:      info.CommandFile,
-		ConstantsFile:    info.ConstantsFile,
-		StateFiles:       info.StateFiles,
-		StateCommonFile:  info.StateCommonFile,
-		Scripts:          scripts,
-		States:           states,
-		StateErrors:      stateErrs,
-		Palettes:         info.Palettes,
-		Animations:       animations,
-		Sprites:          sprites,
-		StateDefs:        stateDefs,
-		Sounds:           sounds,
-		Commands:         commands,
-		CommandError:     commandErr,
-		Movelists:        movelists,
-	}
+	c := characterOf(info)
+	c.Scripts, c.States, c.StateErrors = scripts, states, stateErrs
+	c.Animations, c.Sprites, c.StateDefs, c.Sounds = animations, sprites, stateDefs, sounds
+	c.Commands, c.CommandError, c.Movelists = commands, commandErr, movelists
 	normalizeForJSON(c)
 	return c, nil
 }

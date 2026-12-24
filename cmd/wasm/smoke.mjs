@@ -583,6 +583,14 @@ assert(
 const afterSaveResult = globalThis.OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes);
 assert(afterSaveResult.error === null, "module still works after the save* calls");
 
+// stateSpans: the states of a .cns file with their lines; bad input is reported, not thrown.
+const spansResult = globalThis.OpenKakutouCharacter.stateSpans(cnsBytes);
+assert(spansResult.error === null && Array.isArray(spansResult.spans) && spansResult.spans.filter((s) => s.kind === "state").length === character.stateDefs.length,
+	`stateSpans gives one span per state (got ${JSON.stringify(spansResult).slice(0, 120)})`);
+const lineCount = new TextDecoder().decode(cnsBytes).replace(/\n$/, "").split("\n").length;
+assert(spansResult.spans[spansResult.spans.length - 1].endLine === lineCount, "the last span ends on the last line of the file");
+assert(globalThis.OpenKakutouCharacter.stateSpans().error !== null, "stateSpans without an argument reports an error");
+
 if (process.exitCode) {
 	console.error("\nsmoke test FAILED");
 } else {

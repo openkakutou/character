@@ -3,7 +3,9 @@ package cns
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -282,5 +284,34 @@ func TestSerializeEdited_HeaderTextAfterTheNumber_IsKeptUnchangedAndOnRenumber(t
 	want := strings.Replace(src, "[StateDef 620 - Air Akimbo Blaze]", "[StateDef 621 - Air Akimbo Blaze]", 1)
 	if got != want {
 		t.Errorf("renumbered save:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+// Above maxAlignCells the states are paired by position instead of by an LCS table (2.5k x 2.5k cells is
+// 25 MB of table at 4 bytes: the bound keeps a hostile file from asking for gigabytes).
+func TestSerializeEdited_VeryManyStates_AreAlignedByPositionAndStillSaved(t *testing.T) {
+	var src strings.Builder
+	for i := 0; i < 4500; i++ {
+		fmt.Fprintf(&src, "[Statedef %d]\ntype = S\n\n", i)
+	}
+	doc, err := ParseDocument(strings.NewReader(src.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := append([]StateDef(nil), doc.StateDefs[1:]...)
+	edited[0].Type = StateTypeAir
+	var out bytes.Buffer
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if err := doc.SerializeEdited(&out, edited); err != nil {
+		t.Fatalf("SerializeEdited: %v", err)
+	}
+	runtime.ReadMemStats(&after)
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 100<<20 {
+		t.Errorf("the edit allocated %d MB", allocated>>20)
+	}
+	reparsed, err := Parse(bytes.NewReader(out.Bytes()))
+	if err != nil || len(reparsed) != len(edited) {
+		t.Fatalf("reparse: %d states, %v; want %d", len(reparsed), err, len(edited))
 	}
 }

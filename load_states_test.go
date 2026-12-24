@@ -311,7 +311,7 @@ func TestLoad_RealKungFuManWithCommonFromAnotherCharacter_MatchesFileContents(t 
 	root := filepath.Join(os.Getenv("HOME"), "workspace", "ikemen-quick-versus", "chars", "Misc")
 	defPath := filepath.Join(root, "Kung Fu Man", "Kung Fu Man.def")
 	if _, err := os.Stat(defPath); err != nil {
-		t.Skip("ikemen-quick-versus corpus not found")
+		skipOrFailWithoutCorpus(t, "ikemen-quick-versus corpus not found")
 	}
 	c, err := Load(defPath, filepath.Join(root, "Izuna"))
 	if err != nil {

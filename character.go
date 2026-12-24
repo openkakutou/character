@@ -10,6 +10,7 @@ import (
 	"github.com/openkakutou/character/air"
 	"github.com/openkakutou/character/cmd"
 	"github.com/openkakutou/character/cns"
+	"github.com/openkakutou/character/def"
 	"github.com/openkakutou/sff"
 )
 
@@ -115,4 +116,27 @@ type Character struct {
 // is implemented; see .vibe/decisions/008-air-sprite-resolution-lives-in-air-package.md.
 func (c *Character) ResolveSprite(frame air.Frame) (sff.Sprite, error) {
 	return air.NewSpriteResolver(c.Sprites).Resolve(frame)
+}
+
+// characterOf is the Character that carries what a .def says: the one place that maps a
+// def.CharacterInfo to the fields of Character, for Load, LoadFS and LoadBytes alike (a field
+// added here reaches the three, and TestLoadAndLoadBytes_AgreeOnWhatTheDefSays pins it).
+func characterOf(info def.CharacterInfo) *Character {
+	return &Character{
+		Name:             info.Name,
+		Author:           info.Author,
+		MugenVersion:     info.MugenVersion,
+		IkemenVersion:    info.IkemenVersion,
+		LocalCoordWidth:  info.LocalCoordWidth,
+		LocalCoordHeight: info.LocalCoordHeight,
+		SpriteFile:       info.SpriteFile,
+		Model:            info.Model,
+		AnimationFile:    info.AnimationFile,
+		SoundFile:        info.SoundFile,
+		CommandFile:      info.CommandFile,
+		ConstantsFile:    info.ConstantsFile,
+		StateFiles:       info.StateFiles,
+		StateCommonFile:  info.StateCommonFile,
+		Palettes:         info.Palettes,
+	}
 }

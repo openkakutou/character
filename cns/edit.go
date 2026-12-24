@@ -3,6 +3,7 @@ package cns
 import (
 	"bytes"
 	"fmt"
+	"github.com/openkakutou/character/internal/lineedit"
 	"io"
 	"maps"
 	"regexp"
@@ -81,7 +82,11 @@ type sourceIndex struct {
 	lines  []string // each keeps its line terminator
 	eol    string
 	states []stateSpan
+	others []otherSpan // closed bracket lines that are no state header, with what follows them
 }
+
+// otherSpan is a closed bracket block that is no Statedef or State header ([Command], [Defaults], ...).
+type otherSpan struct{ trivia, header, end int }
 
 const (
 	kindNone = iota
@@ -201,6 +206,7 @@ func indexSource(src []byte) *sourceIndex {
 			sp.end = end
 		default:
 			inState = false
+			idx.others = append(idx.others, otherSpan{trivia: trivia(h), header: h, end: end})
 		}
 	}
 	return idx
@@ -250,59 +256,6 @@ func patchLine(raw, val string) string {
 	return content[:vs] + val + content[ve:] + term
 }
 
-type pair struct{ i, j int }
-
-// align pairs n baseline items with m edited items: an LCS under eq gives
-// the anchors; unmatched runs between anchors are paired positionally; the
-// surplus is {i,-1} (deleted) or {-1,j} (inserted). Result is in edited order.
-func align(n, m int, eq func(i, j int) bool) []pair {
-	l := make([][]int, n+1)
-	for i := range l {
-		l[i] = make([]int, m+1)
-	}
-	for i := n - 1; i >= 0; i-- {
-		for j := m - 1; j >= 0; j-- {
-			if eq(i, j) {
-				l[i][j] = l[i+1][j+1] + 1
-			} else {
-				l[i][j] = max(l[i+1][j], l[i][j+1])
-			}
-		}
-	}
-	var anchors []pair
-	for i, j := 0, 0; i < n && j < m; {
-		switch {
-		case eq(i, j) && l[i][j] == l[i+1][j+1]+1:
-			anchors = append(anchors, pair{i, j})
-			i, j = i+1, j+1
-		case l[i+1][j] >= l[i][j+1]:
-			i++
-		default:
-			j++
-		}
-	}
-	anchors = append(anchors, pair{n, m})
-
-	var out []pair
-	i, j := 0, 0
-	for _, a := range anchors {
-		for ; i < a.i && j < a.j; i, j = i+1, j+1 {
-			out = append(out, pair{i, j})
-		}
-		for ; i < a.i; i++ {
-			out = append(out, pair{i, -1})
-		}
-		for ; j < a.j; j++ {
-			out = append(out, pair{-1, j})
-		}
-		if a.i < n {
-			out = append(out, a)
-			i, j = i+1, j+1
-		}
-	}
-	return out
-}
-
 func ctrlEqual(a, b Controller) bool {
 	return a.Type == b.Type && slices.Equal(a.Triggers, b.Triggers) && maps.Equal(a.Parameters, b.Parameters)
 }
@@ -346,14 +299,14 @@ func (p *plan) editState(sp stateSpan, b, e StateDef) error {
 	}
 
 	lastSrc := -1
-	for _, pr := range align(len(b.Controllers), len(e.Controllers), func(i, j int) bool {
+	for _, pr := range lineedit.Align(len(b.Controllers), len(e.Controllers), func(i, j int) bool {
 		return ctrlEqual(b.Controllers[i], e.Controllers[j])
 	}) {
 		switch {
-		case pr.j < 0:
-			p.remove(sp.ctrls[pr.i].trivia, sp.ctrls[pr.i].end)
-		case pr.i < 0:
-			text, err := blockText(func(w io.Writer) error { return writeController(w, e.Number, e.Controllers[pr.j]) })
+		case pr.J < 0:
+			p.remove(sp.ctrls[pr.I].trivia, sp.ctrls[pr.I].end)
+		case pr.I < 0:
+			text, err := blockText(func(w io.Writer) error { return writeController(w, e.Number, e.Controllers[pr.J]) })
 			if err != nil {
 				return err
 			}
@@ -363,8 +316,8 @@ func (p *plan) editState(sp stateSpan, b, e StateDef) error {
 			}
 			p.insert(at, p.gen("\n"+text))
 		default:
-			lastSrc = pr.i
-			if err := p.editController(sp.ctrls[pr.i], e.Number, b.Controllers[pr.i], e.Controllers[pr.j]); err != nil {
+			lastSrc = pr.I
+			if err := p.editController(sp.ctrls[pr.I], e.Number, b.Controllers[pr.I], e.Controllers[pr.J]); err != nil {
 				return err
 			}
 		}
@@ -445,14 +398,14 @@ func (p *plan) editController(cs ctrlSpan, number int, b, e Controller) error {
 func (idx *sourceIndex) edit(w io.Writer, base, edited []StateDef) error {
 	p := &plan{idx: idx, del: make([]bool, len(idx.lines)), repl: map[int]string{}, ins: map[int][]string{}}
 	lastSrc := -1
-	for _, pr := range align(len(base), len(edited), func(i, j int) bool {
+	for _, pr := range lineedit.Align(len(base), len(edited), func(i, j int) bool {
 		return base[i].Number == edited[j].Number && base[i].NumberRaw == edited[j].NumberRaw
 	}) {
 		switch {
-		case pr.j < 0:
-			p.remove(idx.states[pr.i].trivia, idx.states[pr.i].end)
-		case pr.i < 0:
-			text, err := blockText(func(w io.Writer) error { return Serialize(w, []StateDef{edited[pr.j]}) })
+		case pr.J < 0:
+			p.remove(idx.states[pr.I].trivia, idx.states[pr.I].end)
+		case pr.I < 0:
+			text, err := blockText(func(w io.Writer) error { return Serialize(w, []StateDef{edited[pr.J]}) })
 			if err != nil {
 				return err
 			}
@@ -467,11 +420,11 @@ func (idx *sourceIndex) edit(w io.Writer, base, edited []StateDef) error {
 				p.insert(0, p.gen(text))
 			}
 		default:
-			lastSrc = pr.i
-			if stateEqual(base[pr.i], edited[pr.j]) {
+			lastSrc = pr.I
+			if stateEqual(base[pr.I], edited[pr.J]) {
 				continue
 			}
-			if err := p.editState(idx.states[pr.i], base[pr.i], edited[pr.j]); err != nil {
+			if err := p.editState(idx.states[pr.I], base[pr.I], edited[pr.J]); err != nil {
 				return err
 			}
 		}

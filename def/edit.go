@@ -30,6 +30,7 @@ type sourceLayout struct {
 	scalars                          map[string][]int
 	stateFiles                       []int
 	palettes                         []int
+	movelists                        []int // the lines that declare a move list, in CharacterInfo order
 	ignored                          map[int][]int
 	maxStateNumber, maxPaletteNumber int
 	sectionEnd                       map[string]int // last key line (or header) of the section's first occurrence, the one Parse reads
@@ -59,6 +60,11 @@ func indexSource(source []byte) sourceLayout {
 	l := sourceLayout{lines: splitLines(source), scalars: map[string][]int{}, ignored: map[int][]int{}, sectionEnd: map[string]int{}, maxStateNumber: -1}
 	type entry struct{ number, line int }
 	var sts, pals []entry
+	type moveEntry struct {
+		ref  MovelistRef
+		line int
+	}
+	var moves []moveEntry
 	seenStateKeys := map[string]bool{}
 	firstLine := map[string]int{} // slot key -> line of its first occurrence
 	seenSections := map[string]bool{}
@@ -76,15 +82,15 @@ func indexSource(source []byte) sourceLayout {
 			if isRepeatedKnownSection(seenSections, section) {
 				section = "" // Parse ignores a later [Info]/[Files]; edits never touch it.
 			}
-			if section == "info" || section == "files" {
+			if section == "info" || section == "files" || section == "arcade" {
 				l.sectionEnd[section] = n
 			}
 			continue
 		}
-		if section != "info" && section != "files" {
+		if section != "info" && section != "files" && section != "arcade" {
 			continue
 		}
-		key, _, ok := parseKeyValueLine(text)
+		key, value, ok := parseKeyValueLine(text)
 		if !ok {
 			continue
 		}
@@ -100,6 +106,8 @@ func indexSource(source []byte) sourceLayout {
 			firstLine[slotID] = n
 		}
 		switch {
+		case section == "arcade" && (lk == "intro.storyboard" || lk == "ending.storyboard"):
+			l.scalars[section+"."+lk] = append(l.scalars[section+"."+lk], n)
 		case section == "info" && (lk == "name" || lk == "author" || lk == "mugenversion" || lk == "ikemenversion"):
 			l.scalars[section+"."+lk] = append(l.scalars[section+"."+lk], n)
 		case section == "files" && scalarFileKeys[lk]:
@@ -113,12 +121,18 @@ func indexSource(source []byte) sourceLayout {
 			pals = append(pals, entry{number, n})
 			l.maxPaletteNumber = max(l.maxPaletteNumber, number)
 		default:
-			// unrecognized key
+			if ref, isMovelist := movelistRef(key, value); section == "files" && isMovelist {
+				moves = append(moves, moveEntry{ref, n})
+			}
 		}
 		l.sectionEnd[section] = n
 	}
 	sort.SliceStable(sts, func(i, j int) bool { return sts[i].number < sts[j].number })
 	sort.SliceStable(pals, func(i, j int) bool { return pals[i].number < pals[j].number })
+	sort.SliceStable(moves, func(i, j int) bool { return movelistBefore(moves[i].ref, moves[j].ref) })
+	for _, m := range moves {
+		l.movelists = append(l.movelists, m.line)
+	}
 	for _, e := range sts {
 		l.stateFiles = append(l.stateFiles, e.line)
 	}
@@ -133,6 +147,7 @@ var scalarFileKeys = map[string]bool{"sprite": true, "model": true, "anim": true
 func cloneInfo(i CharacterInfo) CharacterInfo {
 	i.StateFiles = append([]string(nil), i.StateFiles...)
 	i.Palettes = append([]string(nil), i.Palettes...)
+	i.Movelists = append([]MovelistRef(nil), i.Movelists...)
 	return i
 }
 
@@ -149,6 +164,8 @@ var scalarFields = []scalarField{
 	{"info", "author", func(i *CharacterInfo) *string { return &i.Author }},
 	{"info", "mugenversion", func(i *CharacterInfo) *string { return &i.MugenVersion }},
 	{"info", "ikemenversion", func(i *CharacterInfo) *string { return &i.IkemenVersion }},
+	{"arcade", "intro.storyboard", func(i *CharacterInfo) *string { return &i.IntroStoryboard }},
+	{"arcade", "ending.storyboard", func(i *CharacterInfo) *string { return &i.EndingStoryboard }},
 	{"files", "sprite", func(i *CharacterInfo) *string { return &i.SpriteFile }},
 	{"files", "model", func(i *CharacterInfo) *string { return &i.Model }},
 	{"files", "anim", func(i *CharacterInfo) *string { return &i.AnimationFile }},
@@ -271,11 +288,13 @@ func (d *Document) serializeEdited(w io.Writer, info CharacterInfo) error {
 	})
 	align(l.palettes, d.baseline.Palettes, info.Palettes, l.maxPaletteNumber, func(n int) string { return fmt.Sprintf("pal%d", n) })
 
-	headers := map[string]string{"info": "[Info]", "files": "[Files]"}
+	alignMovelists(l, d.baseline.Movelists, info.Movelists, replace, remove, adds)
+
+	headers := map[string]string{"info": "[Info]", "files": "[Files]", "arcade": "[Arcade]"}
 	var out bytes.Buffer
 	insertAfter := map[int][]string{}
 	var tail []string
-	for _, sec := range []string{"info", "files"} {
+	for _, sec := range []string{"info", "files", "arcade"} {
 		if len(adds[sec]) == 0 {
 			continue
 		}
@@ -321,6 +340,40 @@ func (d *Document) serializeEdited(w io.Writer, info CharacterInfo) error {
 		return fmt.Errorf("def: writing edited document: %w", err)
 	}
 	return nil
+}
+
+// alignMovelists pairs the move list lines of the file with the move lists asked, in order: a changed one
+// is written again whole (its key may have changed), a missing one is removed, a new one goes after the last key of [Files].
+func alignMovelists(l sourceLayout, oldV, newV []MovelistRef, replace map[int]string, remove map[int]bool, adds map[string][]string) {
+	if slices.Equal(oldV, newV) {
+		return
+	}
+	for i, line := range l.movelists {
+		switch {
+		case i >= len(newV):
+			remove[line] = true
+		case i < len(oldV) && oldV[i] != newV[i]:
+			if oldV[i].Key == newV[i].Key {
+				replace[line] = patchValue(l.lines[line].body, newV[i].File)
+			} else {
+				replace[line] = movelistLine(newV[i])
+			}
+		}
+	}
+	for i := len(l.movelists); i < len(newV); i++ {
+		adds["files"] = append(adds["files"], movelistLine(newV[i]))
+	}
+}
+
+func movelistLine(ref MovelistRef) string {
+	key := ref.Key
+	if key == "" {
+		key = movelistKeyPrefix
+		if ref.Index != 0 {
+			key += strconv.Itoa(ref.Index)
+		}
+	}
+	return key + " = " + ref.File
 }
 
 func dominantEOL(lines []srcLine) string {

@@ -166,6 +166,30 @@ func baseMeasureKinds() []measureKind {
 					}
 					return false
 				}},
+				{"move list changed", 1, 1, func(m any) bool {
+					info := m.(*def.CharacterInfo)
+					if len(info.Movelists) == 0 {
+						return false
+					}
+					info.Movelists[0].File += "x"
+					return true
+				}},
+				{"move list added", 0, 1, func(m any) bool {
+					info := m.(*def.CharacterInfo)
+					if info.Name == "" && info.Author == "" {
+						return false
+					}
+					info.Movelists = append(info.Movelists, def.MovelistRef{Key: "movelist99", Index: 99, File: "added.dat"})
+					return true
+				}},
+				{"storyboard added", 0, 1, func(m any) bool {
+					info := m.(*def.CharacterInfo)
+					if info.Name == "" && info.Author == "" {
+						return false
+					}
+					info.IntroStoryboard += "added.def"
+					return true
+				}},
 				{"definition field", 1, 1, func(m any) bool {
 					info := m.(*def.CharacterInfo)
 					if info.Author != "" {

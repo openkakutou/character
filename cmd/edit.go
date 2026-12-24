@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"fmt"
+	"github.com/openkakutou/character/internal/lineedit"
 	"io"
 	"maps"
 	"regexp"
@@ -251,66 +252,6 @@ func (p *editPlan) deleteKey(s section, name string) {
 	}
 }
 
-func render(fn func(w io.Writer) error) (string, error) {
-	var buf bytes.Buffer
-	if err := fn(&buf); err != nil {
-		return "", err
-	}
-	return strings.TrimSuffix(buf.String(), "\n"), nil
-}
-
-type pair struct{ i, j int }
-
-// align pairs n baseline items with m edited ones: LCS anchors, unmatched
-// runs between anchors paired positionally, the surplus is {i,-1} (deleted)
-// or {-1,j} (inserted). Result is in edited order.
-func align(n, m int, eq func(i, j int) bool) []pair {
-	l := make([][]int, n+1)
-	for i := range l {
-		l[i] = make([]int, m+1)
-	}
-	for i := n - 1; i >= 0; i-- {
-		for j := m - 1; j >= 0; j-- {
-			if eq(i, j) {
-				l[i][j] = l[i+1][j+1] + 1
-			} else {
-				l[i][j] = max(l[i+1][j], l[i][j+1])
-			}
-		}
-	}
-	var anchors []pair
-	for i, j := 0, 0; i < n && j < m; {
-		switch {
-		case eq(i, j) && l[i][j] == l[i+1][j+1]+1:
-			anchors = append(anchors, pair{i, j})
-			i, j = i+1, j+1
-		case l[i+1][j] >= l[i][j+1]:
-			i++
-		default:
-			j++
-		}
-	}
-	anchors = append(anchors, pair{n, m})
-	var out []pair
-	i, j := 0, 0
-	for _, a := range anchors {
-		for ; i < a.i && j < a.j; i, j = i+1, j+1 {
-			out = append(out, pair{i, j})
-		}
-		for ; i < a.i; i++ {
-			out = append(out, pair{i, -1})
-		}
-		for ; j < a.j; j++ {
-			out = append(out, pair{-1, j})
-		}
-		if a.i < n {
-			out = append(out, a)
-			i, j = i+1, j+1
-		}
-	}
-	return out
-}
-
 func (p *editPlan) editRemap(base, edited map[string]string) {
 	remap, found := p.ix.firstOf(kindRemap)
 	var added []string
@@ -339,7 +280,7 @@ func (p *editPlan) editRemap(base, edited map[string]string) {
 		}
 		return
 	}
-	text, _ := render(func(w io.Writer) error { return writeRemapSection(w, edited) })
+	text, _ := lineedit.Render(func(w io.Writer) error { return writeRemapSection(w, edited) })
 	p.insertSection(p.ix.firstSection(kindDefaults, kindCommand, kindState), text)
 }
 
@@ -349,7 +290,7 @@ func (p *editPlan) editDefaults(base, edited CommandDefaults) error {
 	}
 	defaults, found := p.ix.firstOf(kindDefaults)
 	if !found {
-		text, err := render(func(w io.Writer) error { return writeDefaultsSection(w, edited) })
+		text, err := lineedit.Render(func(w io.Writer) error { return writeDefaultsSection(w, edited) })
 		if err != nil {
 			return err
 		}
@@ -414,12 +355,12 @@ func (p *editPlan) editCommands(base, edited []Command) error {
 		return fmt.Errorf("cmd: source has %d [Command] sections, parsed %d", len(secs), len(base))
 	}
 	lastSrc := -1
-	for _, pr := range align(len(base), len(edited), func(i, j int) bool { return base[i] == edited[j] }) {
+	for _, pr := range lineedit.Align(len(base), len(edited), func(i, j int) bool { return base[i] == edited[j] }) {
 		switch {
-		case pr.j < 0:
-			p.remove(secs[pr.i].trivia, secs[pr.i].end)
-		case pr.i < 0:
-			text, err := render(func(w io.Writer) error { return writeCommandSection(w, edited[pr.j]) })
+		case pr.J < 0:
+			p.remove(secs[pr.I].trivia, secs[pr.I].end)
+		case pr.I < 0:
+			text, err := lineedit.Render(func(w io.Writer) error { return writeCommandSection(w, edited[pr.J]) })
 			if err != nil {
 				return err
 			}
@@ -432,8 +373,8 @@ func (p *editPlan) editCommands(base, edited []Command) error {
 				p.insertSection(p.ix.firstSection(kindState), text)
 			}
 		default:
-			lastSrc = pr.i
-			p.editCommand(secs[pr.i], base[pr.i], edited[pr.j])
+			lastSrc = pr.I
+			p.editCommand(secs[pr.I], base[pr.I], edited[pr.J])
 		}
 	}
 	return nil

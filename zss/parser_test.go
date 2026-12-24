@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParse_EmptyInput_ReturnsEmptyScript(t *testing.T) {
@@ -435,5 +436,19 @@ func TestParse_HeaderClosedOnlyInsideComment_ReturnsUnterminatedError(t *testing
 	_, err := Parse(strings.NewReader(src))
 	if err == nil || !strings.Contains(err.Error(), "line 1") || !strings.Contains(err.Error(), "unterminated") {
 		t.Fatalf("expected line-numbered unterminated header error, got %v", err)
+	}
+}
+
+// A header that never closes takes the rest of the file as its text: that must cost time in proportion
+// to the file, not to its square (40,000 lines took 26 s when each line copied the text again).
+func TestParse_HeaderThatNeverCloses_IsReadInTimeProportionalToTheFile(t *testing.T) {
+	src := "[Statedef 1;\n" + strings.Repeat("type: S;\n", 40000)
+	start := time.Now()
+	_, err := ParseDocument(strings.NewReader(src))
+	if err == nil {
+		t.Fatal("want an error for the unterminated header")
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("took %v", took)
 	}
 }

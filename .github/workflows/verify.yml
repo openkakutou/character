@@ -41,6 +41,14 @@ jobs:
       - name: Test
         run: go test ./...
 
+      # A short run of each reader's fuzz target (backlog item 062): a crash or a hang
+      # fails the build, and the input that found it is kept in testdata/fuzz.
+      - name: Fuzz the readers
+        run: |
+          for pkg in def air cns cmd zss; do
+            go test "./$pkg" -run '^$' -fuzz FuzzDocument -fuzztime 20s
+          done
+
       - name: Build WASM module
         run: GOOS=js GOARCH=wasm go build -o character.wasm ./cmd/wasm
 

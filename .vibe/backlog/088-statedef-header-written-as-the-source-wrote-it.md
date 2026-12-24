@@ -11,3 +11,6 @@ Found by the audit of 2026-11-21 (medium). `Written` and the typed header fields
 ## Acceptance Criteria
 - [ ] Serialize writes only the header fields the model says were written, `velset` included
 - [ ] Round-trip tests compare `Written` too; the `ctrl = 0` expectation goes
+
+## Notes
+Checked 2026-12-24: still true (`headerFields` writes all 12 fields). Not changed: writing only `Written` makes a state made by an editor, whose `Written` is nil, lose `ctrl = 0` and the others, so Ikemen GO keeps the fighter's value; it needs a decision on how an editor says "written" (for example an editor-side `Written`, or a typed field that tells a default from a 0).

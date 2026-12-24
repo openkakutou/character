@@ -232,3 +232,38 @@ func TestSerializeEdited_VersionKeys_AreAddedChangedAndRemovedUnquoted(t *testin
 	})
 	assertEdited(t, src, "[Info]\nname = \"N\"\n; tail\n[Files]\n", func(i *CharacterInfo) { i.MugenVersion = "" })
 }
+
+func TestSerializeEdited_Storyboards_AreAddedChangedAndRemovedInArcade(t *testing.T) {
+	src := "[Info]\nname = \"N\"\n[Arcade]\nintro.storyboard = a.def ; intro\n[Files]\n"
+	assertEdited(t, src, "[Info]\nname = \"N\"\n[Arcade]\nintro.storyboard = b.def ; intro\nending.storyboard = e.def\n[Files]\n", func(i *CharacterInfo) {
+		i.IntroStoryboard = "b.def"
+		i.EndingStoryboard = "e.def"
+	})
+	assertEdited(t, src, "[Info]\nname = \"N\"\n[Arcade]\n[Files]\n", func(i *CharacterInfo) { i.IntroStoryboard = "" })
+}
+
+func TestSerializeEdited_StoryboardAddedToFileWithoutArcade_AppendsTheSection(t *testing.T) {
+	src := "[Info]\nname = \"N\"\n"
+	assertEdited(t, src, "[Info]\nname = \"N\"\n\n[Arcade]\nending.storyboard = e.def\n", func(i *CharacterInfo) { i.EndingStoryboard = "e.def" })
+}
+
+func TestSerializeEdited_Movelists_AreChangedAddedAndRemovedInPlace(t *testing.T) {
+	src := "[Files]\nmovelist = m.dat ; first\ncmd = a.cmd\nmovelist1 = m1.dat\n"
+	assertEdited(t, src, "[Files]\nmovelist = m2.dat ; first\ncmd = a.cmd\nmovelist1 = m1.dat\nmovelist2 = m3.dat\n", func(i *CharacterInfo) {
+		i.Movelists[0].File = "m2.dat"
+		i.Movelists = append(i.Movelists, MovelistRef{Key: "movelist2", Index: 2, File: "m3.dat"})
+	})
+	assertEdited(t, src, "[Files]\nmovelist = m.dat ; first\ncmd = a.cmd\n", func(i *CharacterInfo) { i.Movelists = i.Movelists[:1] })
+}
+
+func TestSerialize_VersionsAreWrittenAndReadBack(t *testing.T) {
+	var buf bytes.Buffer
+	info := CharacterInfo{Name: "N", MugenVersion: "1.1", IkemenVersion: "0.98"}
+	if err := Serialize(&buf, info); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Parse(strings.NewReader(buf.String()))
+	if err != nil || got.MugenVersion != "1.1" || got.IkemenVersion != "0.98" {
+		t.Fatalf("got %+v, %v from %q", got, err, buf.String())
+	}
+}

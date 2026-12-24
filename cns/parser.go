@@ -194,6 +194,9 @@ func applyControllerField(c *Controller, name, value string) {
 	}
 }
 
+// maxTriggerGroupGap is how many empty groups a trigger line may leave in TriggerGroups before the group it names.
+const maxTriggerGroupGap = 256
+
 // addToTriggerGroup files a trigger line by its key suffix ("all" or a
 // group number), mirroring Ikemen GO's parseTriggerNumber
 // (src/compiler.go, commit 54d4148a): "all" goes to TriggerAll, a number
@@ -218,6 +221,12 @@ func addToTriggerGroup(c *Controller, suffix, value string) {
 		return
 	}
 	c.TriggerLines = append(c.TriggerLines, TriggerLine{Group: n, Text: value})
+	if n > len(c.TriggerGroups)+maxTriggerGroupGap {
+		// Ikemen GO never evaluates a group after one that has no line, so a number this far past the
+		// last group has no reader: it stays in TriggerLines, and TriggerGroups does not grow by
+		// 65,535 empty groups for a line "trigger65536 = 1".
+		return
+	}
 	for len(c.TriggerGroups) < n {
 		c.TriggerGroups = append(c.TriggerGroups, nil)
 	}

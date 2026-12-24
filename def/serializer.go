@@ -73,6 +73,14 @@ func writeInfoSection(w io.Writer, info CharacterInfo) error {
 			return fmt.Errorf("def: writing author: %w", err)
 		}
 	}
+	for _, f := range []struct{ key, value string }{{"mugenversion", info.MugenVersion}, {"ikemenversion", info.IkemenVersion}} {
+		if f.value == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%s = %s\n", f.key, f.value); err != nil {
+			return fmt.Errorf("def: writing %s: %w", f.key, err)
+		}
+	}
 	if _, err := fmt.Fprintln(w); err != nil {
 		return fmt.Errorf("def: writing section separator: %w", err)
 	}

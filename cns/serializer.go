@@ -126,18 +126,19 @@ func writeController(w io.Writer, statedefNumber int, ctrl Controller) error {
 	if _, err := fmt.Fprintf(w, "type = %s\n", ctrl.Type); err != nil {
 		return fmt.Errorf("cns: writing State %d type: %w", statedefNumber, err)
 	}
+	keys := triggerKeys(ctrl)
 	for i, trigger := range ctrl.Triggers {
-		if _, err := fmt.Fprintf(w, "trigger%d = %s\n", i+1, trigger); err != nil {
-			return fmt.Errorf("cns: writing State %d trigger%d: %w", statedefNumber, i+1, err)
+		if _, err := fmt.Fprintf(w, "%s = %s\n", keys[i], trigger); err != nil {
+			return fmt.Errorf("cns: writing State %d %s: %w", statedefNumber, keys[i], err)
 		}
 	}
 
-	keys := make([]string, 0, len(ctrl.Parameters))
+	paramKeys := make([]string, 0, len(ctrl.Parameters))
 	for key := range ctrl.Parameters {
-		keys = append(keys, key)
+		paramKeys = append(paramKeys, key)
 	}
-	sort.Strings(keys)
-	for _, key := range keys {
+	sort.Strings(paramKeys)
+	for _, key := range paramKeys {
 		if _, err := fmt.Fprintf(w, "%s = %s\n", key, ctrl.Parameters[key]); err != nil {
 			return fmt.Errorf("cns: writing State %d %s: %w", statedefNumber, key, err)
 		}
@@ -166,4 +167,28 @@ func numberText(state StateDef) string {
 		return state.NumberRaw
 	}
 	return strconv.Itoa(state.Number)
+}
+
+// triggerKeys gives the key each of ctrl.Triggers is written under. The lines Parse read say it
+// ("triggerall", "trigger1", ...) and are used when they are still the lines of Triggers, text for text;
+// an editor that changed Triggers leaves them stale, and the triggers are then numbered trigger1, trigger2, ...
+func triggerKeys(ctrl Controller) []string {
+	keys := make([]string, len(ctrl.Triggers))
+	usable := len(ctrl.TriggerLines) == len(ctrl.Triggers)
+	for i := range ctrl.Triggers {
+		if usable && ctrl.TriggerLines[i].Text != ctrl.Triggers[i] {
+			usable = false
+		}
+	}
+	for i := range keys {
+		switch {
+		case !usable:
+			keys[i] = fmt.Sprintf("trigger%d", i+1)
+		case ctrl.TriggerLines[i].Group == 0:
+			keys[i] = "triggerall"
+		default:
+			keys[i] = fmt.Sprintf("trigger%d", ctrl.TriggerLines[i].Group)
+		}
+	}
+	return keys
 }

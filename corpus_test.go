@@ -26,7 +26,7 @@ import (
 func TestCorpus_SaveRoundTripAndSingleEdit(t *testing.T) {
 	dir := os.Getenv("CHARACTER_CORPUS_DIR")
 	if dir == "" {
-		t.Skip("CHARACTER_CORPUS_DIR not set")
+		skipOrFailWithoutCorpus(t, "CHARACTER_CORPUS_DIR not set")
 	}
 
 	type stats struct{ ok, skipped, noEdit, failed int }

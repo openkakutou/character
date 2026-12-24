@@ -140,36 +140,13 @@ func loadFrom(files fileAccess, defPath, dir string, searchDirs []string, lazySo
 	intro := loadStoryboard(files, searchFolders, info.IntroStoryboard)
 	ending := loadStoryboard(files, searchFolders, info.EndingStoryboard)
 
-	return &Character{
-		Name:             info.Name,
-		Author:           info.Author,
-		MugenVersion:     info.MugenVersion,
-		IkemenVersion:    info.IkemenVersion,
-		LocalCoordWidth:  info.LocalCoordWidth,
-		LocalCoordHeight: info.LocalCoordHeight,
-		SpriteFile:       info.SpriteFile,
-		Model:            info.Model,
-		AnimationFile:    info.AnimationFile,
-		SoundFile:        info.SoundFile,
-		CommandFile:      info.CommandFile,
-		ConstantsFile:    info.ConstantsFile,
-		StateFiles:       info.StateFiles,
-		StateCommonFile:  info.StateCommonFile,
-		Scripts:          scripts,
-		States:           states,
-		StateErrors:      stateErrs,
-		Palettes:         info.Palettes,
-		Animations:       animations,
-		Sprites:          sprites,
-		StateDefs:        stateDefs,
-		Sounds:           sounds,
-		lazySounds:       lazy,
-		Commands:         commands,
-		CommandError:     commandErr,
-		Movelists:        movelists,
-		Intro:            intro,
-		Ending:           ending,
-	}, nil
+	c := characterOf(info)
+	c.Scripts, c.States, c.StateErrors = scripts, states, stateErrs
+	c.Animations, c.Sprites, c.StateDefs, c.Sounds = animations, sprites, stateDefs, sounds
+	c.lazySounds = lazy
+	c.Commands, c.CommandError, c.Movelists = commands, commandErr, movelists
+	c.Intro, c.Ending = intro, ending
+	return c, nil
 }
 
 // validateFilesSection returns a descriptive error naming path when info's

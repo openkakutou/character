@@ -305,6 +305,14 @@ if (saveResult.error) {
 // saveResult.bytes is ready to offer as a browser download
 ```
 
+## `stateSpans`
+
+```js
+const { spans, error } = globalThis.OpenKakutouCharacter.stateSpans(cnsOrCmdBytes);
+```
+
+Says where each block of a `.cns`, `.st` or `.cmd` file stands, for an editor that shows a state as the text of its file (the bytes can be the file or what `saveCns`/`saveCmd` returned). `spans` is an array in file order of `{ kind, number, index, headerLine, startLine, endLine }`: `kind` is `"preamble"` (lines before the first header), `"state"` (a `[Statedef N]` with its `[State ...]` blocks; `number` as `StateDef.Number`, `index` its place among the states) or `"other"` (another closed bracket block such as `[Command]`). Lines are 1-based and `endLine` is inclusive. The spans cover every line once: a block starts at the blank and comment-only lines just above its header and ends before the next block. A BOM is not a line; CRLF, LF and a lone CR end a line; a last line with no ending counts. A `.cmd` without a `[Statedef -1]` header has no span for its implicit state. `error` is a string, `spans` `null`, when the bytes cannot be read.
+
 ## Verifying a build
 
 `cmd/wasm/smoke.mjs` is a Node.js harness that loads a built module the same
