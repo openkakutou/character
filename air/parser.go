@@ -289,6 +289,7 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 				pendingClsn2 = boxes
 			}
 			if strings.HasSuffix(declType, "Default") {
+				span.defaults = append(span.defaults, defaultDecl{kind: declType, line: decl})
 				// The declaration read last before a frame sets its boxes
 				// (anim.go:384-391, 419-435): a Default read after a bare
 				// block replaces it for that frame. The block's text then

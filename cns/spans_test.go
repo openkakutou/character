@@ -1,6 +1,7 @@
 package cns
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -19,15 +20,15 @@ func TestStateSpans_EachStateRunsFromItsLeadingCommentsToTheLineBeforeTheNextOne
 	src := "text before\n; banner\n\n; first\n[Statedef 0]\ntype = S\n\n[State 0, a]\ntype = Null\ntrigger1 = 1\n\n;second\n[Statedef 0]\n[State 0, b]\ntype = Null\ntrigger1 = 1"
 	want := []Span{
 		{Kind: SpanPreamble, StartLine: 1, EndLine: 1},
-		{Kind: SpanState, Number: 0, Index: 0, HeaderLine: 5, StartLine: 2, EndLine: 10},
-		{Kind: SpanState, Number: 0, Index: 1, HeaderLine: 13, StartLine: 11, EndLine: 16},
+		{Kind: SpanState, Number: 0, Index: 0, HeaderLine: 5, StartLine: 2, EndLine: 10, Controllers: []ControllerSpan{{Index: 0, HeaderLine: 8, StartLine: 7, EndLine: 10}}},
+		{Kind: SpanState, Number: 0, Index: 1, HeaderLine: 13, StartLine: 11, EndLine: 16, Controllers: []ControllerSpan{{Index: 0, HeaderLine: 14, StartLine: 14, EndLine: 16}}},
 	}
 	got := spansOf(t, src)
 	if len(got) != len(want) {
 		t.Fatalf("got %+v", got)
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Errorf("span %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
@@ -72,5 +73,26 @@ func TestStateSpans_SpansCoverEveryLineOnceInOrder(t *testing.T) {
 	}
 	if lines := len(strings.Split(strings.TrimSuffix(src, "\n"), "\n")); next-1 != lines {
 		t.Errorf("spans end at %d, file has %d lines", next-1, lines)
+	}
+}
+
+func TestStateSpans_ControllersHaveTheirLines_AndOtherBlocksTheirSection(t *testing.T) {
+	src := "[Command]\nname = \"a\"\n\n[Command]\nname = \"b\"\n[Statedef -1]\n; first\n[State -1, x]\ntype = Null\ntrigger1 = 1\n\n[State -1, y]\ntype = Null\ntrigger1 = 1\n[Defaults]\n"
+	got := spansOf(t, src)
+	if len(got) != 4 {
+		t.Fatalf("got %+v", got)
+	}
+	if got[0].Section != "command" || got[0].SectionIndex != 0 || got[1].Section != "command" || got[1].SectionIndex != 1 || got[3].Section != "defaults" {
+		t.Errorf("sections: %+v", got)
+	}
+	state := got[2]
+	if state.Kind != SpanState || len(state.Controllers) != 2 {
+		t.Fatalf("state = %+v", state)
+	}
+	want := []ControllerSpan{{Index: 0, HeaderLine: 8, StartLine: 7, EndLine: 10}, {Index: 1, HeaderLine: 12, StartLine: 11, EndLine: 14}}
+	for i := range want {
+		if state.Controllers[i] != want[i] {
+			t.Errorf("controller %d = %+v, want %+v", i, state.Controllers[i], want[i])
+		}
 	}
 }

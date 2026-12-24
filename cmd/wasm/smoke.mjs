@@ -606,6 +606,15 @@ assert(globalThis.OpenKakutouCharacter.stateSpans().error !== null, "stateSpans 
 	assert(globalThis.OpenKakutouCharacter.emptySff(3).error !== null, "emptySff(3) reports an error");
 }
 
+// actionSpans: the lines of each action of an .air file, with those of its frames.
+const airSpans = globalThis.OpenKakutouCharacter.actionSpans(airBytes);
+assert(airSpans.error === null && Array.isArray(airSpans.spans) && airSpans.spans.length > 0 && airSpans.spans[0].frames.length > 0 && airSpans.spans[0].frames[0].line > airSpans.spans[0].headerLine,
+	`actionSpans gives the frames of each action (got ${JSON.stringify(airSpans).slice(0, 120)})`);
+assert(globalThis.OpenKakutouCharacter.actionSpans().error !== null, "actionSpans without an argument reports an error");
+// stateSpans names the controllers of a state
+const withControllers = globalThis.OpenKakutouCharacter.stateSpans(cnsBytes).spans.find((s) => s.kind === "state" && s.controllers);
+assert(withControllers !== undefined && withControllers.controllers[0].headerLine > withControllers.headerLine, "stateSpans gives the line of each controller of a state");
+
 if (process.exitCode) {
 	console.error("\nsmoke test FAILED");
 } else {

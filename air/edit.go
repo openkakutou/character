@@ -31,6 +31,12 @@ type frameSpan struct {
 	def      [2][]ClsnBox // Clsn1Default/Clsn2Default boxes in effect at the frame
 }
 
+// defaultDecl is the line of a Clsn1Default or Clsn2Default declaration.
+type defaultDecl struct {
+	kind string
+	line int
+}
+
 // actionSpan records where one recognized "[Begin Action N]" block sits in
 // the source of a Document. Line numbers are 0-based indexes into the
 // source's lines. It lives on Document, never on Animation/Frame (decision
@@ -41,8 +47,9 @@ type actionSpan struct {
 	end    int // exclusive: the line after the last non-trivia line of the block
 
 	frames    []frameSpan
-	markers   []int // lines of the Loopstart markers, in file order
-	ambiguous bool  // a Copy Action block or an action that takes the frames of the next: only regeneration is safe
+	markers   []int         // lines of the Loopstart markers, in file order
+	defaults  []defaultDecl // the Clsn1Default/Clsn2Default declarations, in file order
+	ambiguous bool          // a Copy Action block or an action that takes the frames of the next: only regeneration is safe
 }
 
 // splitLines splits source into lines that keep their line ending.

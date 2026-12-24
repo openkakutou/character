@@ -44,6 +44,7 @@ func main() {
 		"saveSff":        js.FuncOf(saveSff),
 		"stateSpans":     js.FuncOf(stateSpans),
 		"emptySff":       js.FuncOf(emptySff),
+		"actionSpans":    js.FuncOf(actionSpans),
 	}))
 
 	// Registering js.FuncOf callbacks does not keep the Go runtime alive on
@@ -283,6 +284,34 @@ func stateSpans(this js.Value, args []js.Value) any {
 		var plain any
 		if err := json.Unmarshal(raw, &plain); err != nil {
 			return stateSpansResult(nil, fmt.Errorf("OpenKakutouCharacter.stateSpans: %w", err))
+		}
+		return stateSpansResult(plain, nil)
+	})
+}
+
+// actionSpans is OpenKakutouCharacter.actionSpans(bytes) as seen from JS: bytes is a Uint8Array holding an .air file.
+// It returns { spans, error }: spans is an array of air.ActionSpan (number, index, headerLine, startLine, endLine,
+// defaults and frames with the line of each frame and Clsn declaration, 1-based and inclusive), null on error.
+func actionSpans(this js.Value, args []js.Value) any {
+	return guard.Recover("actionSpans", func(err error) any { return stateSpansResult(nil, err) }, func() any {
+		if len(args) != 1 {
+			return stateSpansResult(nil, fmt.Errorf("OpenKakutouCharacter.actionSpans: expected 1 argument (bytes), got %d", len(args)))
+		}
+		data, err := bytesFromJS(args[0])
+		if err != nil {
+			return stateSpansResult(nil, fmt.Errorf("OpenKakutouCharacter.actionSpans: bytes: %w", err))
+		}
+		spans, err := air.ActionSpans(data)
+		if err != nil {
+			return stateSpansResult(nil, err)
+		}
+		raw, err := json.Marshal(spans)
+		if err != nil {
+			return stateSpansResult(nil, fmt.Errorf("OpenKakutouCharacter.actionSpans: encoding result as JSON: %w", err))
+		}
+		var plain any
+		if err := json.Unmarshal(raw, &plain); err != nil {
+			return stateSpansResult(nil, fmt.Errorf("OpenKakutouCharacter.actionSpans: %w", err))
 		}
 		return stateSpansResult(plain, nil)
 	})

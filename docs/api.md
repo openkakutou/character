@@ -231,9 +231,9 @@ with one error joining each failure (an os caller passes `os.DirFS`). A nil or
 not-found `sb` gives the zero value. `LoadBytes` has no file access and leaves
 both nil.
 
-Known gap: 5 of Ikemen GO's own 10 `data/*.zss` scripts fail to parse,
-because the `Statedef` header parser rejects `const(...)` and relative
-(`+1`) state numbers (backlog 066). They come back as per-file errors.
+All 10 of Ikemen GO's own `data/*.zss` scripts parse (`const(...)` and relative
+`+1` state numbers are read, backlog 066): a symbolic number is kept in
+`NumberRaw`.
 
 ### Example
 
@@ -618,6 +618,9 @@ for _, frame := range animation.Frames {
 type CharacterInfo struct {
     Name          string   // display name
     Author        string
+    MugenVersion  string   // [Info] mugenversion, as written ("" when absent)
+    IkemenVersion string   // [Info] ikemenversion; Ikemen GO then reads the character with its consistent rules
+    LocalCoordWidth, LocalCoordHeight int // [Info] localcoord, read-only (a save leaves the line as written)
     SpriteFile    string   // path to the .sff sprite sheet
     Model         string   // path to the 3D model (.glb), "" for a sprite character; makes sprite optional
     AnimationFile string   // path to the .air animation file
@@ -627,6 +630,7 @@ type CharacterInfo struct {
     StateFiles    []string // additional .st files beyond ConstantsFile, in file order
     Palettes      []string // .act palette files, in palette number order
     StateCommonFile string // "stcommon" entry, usually the engine's common1.cns
+    Movelists     []MovelistRef // [Files] movelist, movelist0, movelist1...: {Key, Index, File}, ordered by Index
     IntroStoryboard  string // [Arcade] intro.storyboard, as written, "" when absent
     EndingStoryboard string // [Arcade] ending.storyboard
 }
@@ -800,6 +804,7 @@ if err := doc.Serialize(out); err != nil {
 ```go
 type StateDef struct {
     Number          int
+    NumberRaw       string       // the number as written when it is not a plain integer ("const(x)", "+1"); "" otherwise
     Type            StateType    // "S", "C", "A", "L", "U"
     MoveType        MoveType     // "A", "I", "H", "U"
     Physics         PhysicsType  // "S", "C", "A", "N", "U"
@@ -813,13 +818,17 @@ type StateDef struct {
     HitCountPersist bool
     SprPriority     int
     HeaderExprs     map[string]string
+    Written         map[string]string // each optional header field the source wrote, raw text; a field absent here was omitted
     Controllers     []Controller
 }
 
 type Controller struct {
-    Type       string
-    Triggers   []string
-    Parameters map[string]string
+    Type          string
+    Triggers      []string          // every trigger line, in file order
+    TriggerAll    []string          // the triggerall lines (read-only: a save writes from Triggers)
+    TriggerGroups [][]string        // TriggerGroups[n-1] are the trigger<n> lines (read-only)
+    TriggerLines  []TriggerLine     // every line with its group, 0 for triggerall (read-only)
+    Parameters    map[string]string
 }
 ```
 

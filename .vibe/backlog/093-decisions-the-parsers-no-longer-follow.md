@@ -13,3 +13,6 @@ Found by the audit of 2026-11-21 (medium). Accepted decisions and `docs/api.md` 
 ## Acceptance Criteria
 - [ ] New decisions supersede 012 (the clause) and amend 023, citing the Ikemen GO evidence
 - [ ] `docs/api.md` and `.vibe/models.md` describe today's behaviour and types
+
+## Notes
+Partly done 2026-12-24 (decision 044): the 012 clause is superseded and 023 amended in a new decision; `docs/api.md` has the missing fields and no longer lists the zss "known gap". Not done: `.vibe/models.md`, `docs/architecture.md`, and the older ADR texts.

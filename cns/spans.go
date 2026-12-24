@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/openkakutou/character/internal/textbom"
 )
@@ -29,6 +30,23 @@ type Span struct {
 	// line before the start of the next block, so the lines of a file are covered once, in order.
 	StartLine int `json:"startLine"`
 	EndLine   int `json:"endLine"`
+	// Section is the name between the brackets of an "other" block, lower case ("command", "defaults",
+	// "remap" in a .cmd), and SectionIndex its place among the blocks of that name: the n-th "command" block is the
+	// n-th command of the file. Empty and 0 for the other kinds.
+	Section      string `json:"section,omitempty"`
+	SectionIndex int    `json:"sectionIndex,omitempty"`
+	// Controllers are the [State ...] blocks of a state, in file order, with the same rule for their lines
+	// (the comments above a [State] header belong to it; the last one runs to the end of the state).
+	Controllers []ControllerSpan `json:"controllers,omitempty"`
+}
+
+// ControllerSpan says on which lines one controller ([State ...] block) of a state stands. Index is its place in
+// StateDef.Controllers.
+type ControllerSpan struct {
+	Index      int `json:"index"`
+	HeaderLine int `json:"headerLine"`
+	StartLine  int `json:"startLine"`
+	EndLine    int `json:"endLine"`
 }
 
 // StateSpans lists where each block of a .cns file (or of a .cmd file, whose
@@ -50,11 +68,19 @@ func StateSpans(src []byte) ([]Span, error) {
 	}
 	var spans []Span
 	for i, st := range idx.states {
-		spans = append(spans, Span{Kind: SpanState, Number: doc.StateDefs[i].Number, Index: i,
-			HeaderLine: st.header + 1, StartLine: st.trivia + 1, EndLine: st.end})
+		span := Span{Kind: SpanState, Number: doc.StateDefs[i].Number, Index: i,
+			HeaderLine: st.header + 1, StartLine: st.trivia + 1, EndLine: st.end}
+		for k, c := range st.ctrls {
+			span.Controllers = append(span.Controllers, ControllerSpan{Index: k, HeaderLine: c.header + 1, StartLine: c.trivia + 1})
+		}
+		spans = append(spans, span)
 	}
+	sections := map[string]int{}
 	for _, o := range idx.others {
-		spans = append(spans, Span{Kind: SpanOther, HeaderLine: o.header + 1, StartLine: o.trivia + 1, EndLine: o.end})
+		name := sectionName(idx.lines[o.header])
+		spans = append(spans, Span{Kind: SpanOther, HeaderLine: o.header + 1, StartLine: o.trivia + 1, EndLine: o.end,
+			Section: name, SectionIndex: sections[name]})
+		sections[name]++
 	}
 	sort.Slice(spans, func(i, j int) bool { return spans[i].StartLine < spans[j].StartLine })
 	if len(spans) == 0 {
@@ -71,6 +97,15 @@ func StateSpans(src []byte) ([]Span, error) {
 		spans[i].EndLine = spans[i+1].StartLine - 1
 	}
 	spans[len(spans)-1].EndLine = len(idx.lines)
+	for i := range spans {
+		ctrls := spans[i].Controllers
+		for k := range ctrls {
+			ctrls[k].EndLine = spans[i].EndLine
+			if k+1 < len(ctrls) {
+				ctrls[k].EndLine = ctrls[k+1].StartLine - 1
+			}
+		}
+	}
 	return spans, nil
 }
 
@@ -85,4 +120,11 @@ func lonelyCRToLF(src []byte) []byte {
 		}
 	}
 	return out
+}
+
+// sectionName is the lower case text between the brackets of a header line.
+func sectionName(line string) string {
+	text := stripComment(line)
+	text = strings.TrimSuffix(strings.TrimPrefix(text, "["), "]")
+	return strings.ToLower(strings.TrimSpace(text))
 }
