@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -48,7 +49,7 @@ import (
 // (.def [Arcade]), reported in its StoryboardFile.Error (.vibe/decisions/036). See
 // .vibe/decisions/010-def-loader-assembles-character-from-referenced-files.md.
 func Load(path string, searchDirs ...string) (*Character, error) {
-	return loadFrom(osFiles{}, path, filepath.Dir(path), searchDirs)
+	return loadFrom(osFiles{}, path, filepath.Dir(path), searchDirs, false)
 }
 
 // LoadFS does what Load does for a .def stored in fsys instead of on disk:
@@ -60,13 +61,24 @@ func Load(path string, searchDirs ...string) (*Character, error) {
 // name and searchDirs are trusted roots. searchDirs are slash-separated folders inside fsys, searched
 // like Load's. Errors follow Load's. See backlog item 084.
 func LoadFS(fsys fs.FS, name string, searchDirs ...string) (*Character, error) {
-	return loadFrom(fsFiles{fsys}, name, path.Dir(name), searchDirs)
+	return loadFrom(fsFiles{fsys}, name, path.Dir(name), searchDirs, false)
+}
+
+// LoadFSLazySounds is LoadFS with the sounds left undecoded: the .snd file's
+// index is read at load, so Sounds lists every (Group, Sample) with no PCM,
+// and each sound is decoded the first time Character.Sound asks for it. A
+// broken .snd file (not a .snd, an index that does not parse) still fails the
+// load; a sound whose own data does not decode shows its Error when that
+// sound is first asked for, not at load. For a game that plays a few of a
+// character's sounds, it saves decoding all of them at the start of a match.
+func LoadFSLazySounds(fsys fs.FS, name string, searchDirs ...string) (*Character, error) {
+	return loadFrom(fsFiles{fsys}, name, path.Dir(name), searchDirs, true)
 }
 
 // loadFrom is the single implementation behind Load and LoadFS: files gives
 // access to the .def at defPath and to everything it references, resolved
 // against dir, and every state file also in searchDirs when it is not in dir.
-func loadFrom(files fileAccess, defPath, dir string, searchDirs []string) (*Character, error) {
+func loadFrom(files fileAccess, defPath, dir string, searchDirs []string, lazySounds bool) (*Character, error) {
 	path := defPath
 	f, err := files.open(path)
 	if err != nil {
@@ -109,7 +121,7 @@ func loadFrom(files fileAccess, defPath, dir string, searchDirs []string) (*Char
 		}
 	}
 
-	sounds, err := loadSounds(src, info.SoundFile)
+	sounds, lazy, err := loadSounds(src, info.SoundFile, lazySounds)
 	if err != nil {
 		return nil, err
 	}
@@ -151,6 +163,7 @@ func loadFrom(files fileAccess, defPath, dir string, searchDirs []string) (*Char
 		Sprites:          sprites,
 		StateDefs:        stateDefs,
 		Sounds:           sounds,
+		lazySounds:       lazy,
 		Commands:         commands,
 		CommandError:     commandErr,
 		Movelists:        movelists,
@@ -465,12 +478,20 @@ func loadSprites(src source, referenced string) ([]sff.SpriteGroup, error) {
 	}
 	defer f.Close()
 
-	// sff.Load needs random access, which an fs.File does not promise.
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return nil, fmt.Errorf("character: loading sprite file %q: %w", path, err)
+	// sff.Load needs random access: a file that has it (an os file, a map
+	// file system's) is read where the headers are, not whole; any other is
+	// read whole, once, at its size.
+	var at io.ReaderAt
+	if readerAt, ok := f.(io.ReaderAt); ok {
+		at = readerAt
+	} else {
+		data, err := readSized(f)
+		if err != nil {
+			return nil, fmt.Errorf("character: loading sprite file %q: %w", path, err)
+		}
+		at = bytes.NewReader(data)
 	}
-	sprites, err := sff.Load(bytes.NewReader(data))
+	sprites, err := sff.Load(at)
 	if err != nil {
 		return nil, fmt.Errorf("character: loading sprite file %q: %w", path, err)
 	}
@@ -487,7 +508,7 @@ func readStateFile(files fileAccess, dirs []string, entry string) ([]byte, error
 		return nil, err
 	}
 	defer f.Close()
-	return io.ReadAll(f)
+	return readSized(f)
 }
 
 // openFromDirs opens entry in the first of dirs that has it, and returns the
@@ -541,27 +562,54 @@ func loadStateDefs(src source, referenced string) ([]cns.StateDef, error) {
 // A resolved v2 external-file-reference entry (Ikemen GO's extension) is
 // looked up relative to the .def directory, the same base every other referenced file
 // already uses.
-func loadSounds(src source, referenced string) ([]SoundGroup, error) {
+func loadSounds(src source, referenced string, lazy bool) ([]SoundGroup, *lazySounds, error) {
 	if referenced == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	path := src.shown(referenced)
 	f, err := src.open(referenced)
 	if err != nil {
-		return nil, fmt.Errorf("character: opening sound file %q: %w", path, err)
+		return nil, nil, fmt.Errorf("character: opening sound file %q: %w", path, err)
 	}
 	defer f.Close()
 
-	data, err := io.ReadAll(f)
+	data, err := readSized(f)
 	if err != nil {
-		return nil, fmt.Errorf("character: reading sound file %q: %w", path, err)
+		return nil, nil, fmt.Errorf("character: reading sound file %q: %w", path, err)
 	}
 
 	openExternal := func(ref string) ([]byte, error) {
 		return readReference(src, ref)
 	}
-	return decodeSoundGroups(data, path, openExternal)
+	if lazy {
+		return indexSoundGroups(data, path, openExternal)
+	}
+	groups, err := decodeSoundGroups(data, path, openExternal)
+	return groups, nil, err
+}
+
+// readSized reads f whole into a buffer of its size, when it says its size:
+// io.ReadAll grows its buffer a piece at a time and copies it each time.
+func readSized(f fs.File) ([]byte, error) {
+	info, err := f.Stat()
+	if err != nil || info.Size() <= 0 || info.Size() > math.MaxInt32 {
+		return io.ReadAll(f)
+	}
+	data := make([]byte, info.Size())
+	n, err := io.ReadFull(f, data)
+	if err == io.ErrUnexpectedEOF || err == io.EOF {
+		return data[:n], nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// A file that grew since Stat: take the rest.
+	rest, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
+	}
+	return append(data, rest...), nil
 }
 
 // loadCommands opens and parses the .cmd file the reference points to.
@@ -599,5 +647,5 @@ func readReference(src source, referenced string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	return io.ReadAll(f)
+	return readSized(f)
 }
