@@ -1,0 +1,16 @@
+---
+date: 2026-12-24
+status: accepted
+---
+# The Interpolate directives of an .air are kept and played
+
+**Context:** The default lifebar's FIGHT call flies in with `Interpolate Offset` lines (backlog item 165 of `game`); the air parser dropped them, so the lifebar and the game drew the frames at their written values.
+
+**Decision:**
+1. **Model** (`air/animation.go`): `Animation.InterpolateOffset|Scale|Angle|Blend []int`, each value the number of frames read before the directive (anim.go:397-404), `omitempty`. `Frame.XScale`, `YScale`, `Angle *float64` (nil = not written: 1, 1, 0), `omitempty`. Additive: no existing name or shape changes. A directive line is matched by prefix on the lower case line, as Ikemen GO does ("Interpolate Offset X" is one). A copied action and an action that takes the frames of the next carry the lists.
+2. **Write**: `Serialize` writes each directive line above the frame it points at (after the Loopstart marker, before the Clsn blocks); an index past the last frame is written after the last frame. A frame with a scale or angle is written with all its fields, an empty one for a field it does not write.
+3. **Edits** (`air/edit.go`): the lines of the file stay where they are, attached to the frame that follows them. After the frames are inserted and deleted each line is given the number of frames before it in the new text (the rule of the Loopstart markers); the lists of the edited animation say which are wanted: a line whose place is wanted stays, the others go, a place wanted with no line gets a line above its frame (above an inserted frame, or after the last frame). So an editor that inserts a frame before a directive must raise its index. A frame whose scale or angle changes has those fields patched in its line; a directive wanted after an inserted last frame regenerates the action.
+4. **Play** (`air.Interpolate(animation, element, ticks)`, WASM `interpolate(animationJSON, element, ticks)`): `Interpolation{OffsetX, OffsetY, ScaleX, ScaleY, Angle, Blended, SrcAlpha, DstAlpha}` as `UpdateInterpolation` (anim.go:855-920): from the element to the next (element+1, `LoopStart` after the last), a property that has the next in its list moves from the element's value to the next's by ticks over the element's time. Offset, scale and angle are deltas to add; the alphas are the element's own moved toward the next's, only when the element has a blend (`Frame.Alphas`, anim.go:96-160). Nothing moves at tick 0, for a held element (time -1) or one of no time. The offset is in the engine's convention: the X of a frame with the H flip is negated, in the difference too.
+5. **Collection:** 5 of 505 `.air` files hold the directives: Akiha (Melty Blood: 991 offset, 3,367 scale, 507 angle, 2,334 blend lines), Riesz MAAB (6, 96, 33, 239), Ragna (0, 18, 4, 48), Akira (0, 12, 0, 2) and Bowser (1 angle). The default lifebar's FIGHT call (`fight.def`, actions 520 to 523) uses them too; that file is not an `.air` and not measured here.
+
+**Limits kept, not hidden:** the model does not say which of two directive lines of a property comes first when two sit at the same place (their order is not meaningful). Scale and angle of a frame cannot be edited without the frame line being rewritten in that field.

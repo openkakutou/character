@@ -615,6 +615,30 @@ assert(globalThis.OpenKakutouCharacter.actionSpans().error !== null, "actionSpan
 const withControllers = globalThis.OpenKakutouCharacter.stateSpans(cnsBytes).spans.find((s) => s.kind === "state" && s.controllers);
 assert(withControllers !== undefined && withControllers.controllers[0].headerLine > withControllers.headerLine, "stateSpans gives the line of each controller of a state");
 
+// interpolate: what the Interpolate directives of an action add to an element, and that load keeps the lists.
+const fly = { number: 1, loopStart: 0, interpolateOffset: [1], frames: [
+	{ group: 0, image: 0, x: -640, y: -640, time: 10, flip: "", blend: "", clsn1: [], clsn2: [] },
+	{ group: 0, image: 0, x: 0, y: 0, time: 32, flip: "", blend: "", clsn1: [], clsn2: [] }] };
+const halfway = globalThis.OpenKakutouCharacter.interpolate(JSON.stringify(fly), 0, 5);
+assert(halfway.error === null && halfway.interpolation.offsetX === 320 && halfway.interpolation.offsetY === 320, `interpolate moves the offset halfway at tick 5 of 10 (got ${JSON.stringify(halfway)})`);
+assert(globalThis.OpenKakutouCharacter.interpolate("{}", "x", 0).error !== null, "interpolate reports bad arguments");
+const airWithDirective = new TextEncoder().encode("[Begin Action 5]\nInterpolate Offset\n0,0, -640,-640, 10\n0,1, 0,0, 32\n");
+const savedAir = globalThis.OpenKakutouCharacter.saveAir(airWithDirective, JSON.stringify([fly]));
+assert(savedAir.error === null && new TextDecoder().decode(savedAir.bytes).includes("Interpolate Offset"), `saveAir writes the Interpolate lines (got: ${savedAir.error})`);
+
+// load with { controllers: false, sounds: false } leaves the controllers out, loadState gives one state's back.
+const light = globalThis.OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes, null, null, null, null, { controllers: false, sounds: false });
+assert(light.error === null, `load with options works (got: ${light.error})`);
+const lightCharacter = JSON.parse(light.character);
+const fullCharacter = JSON.parse(okResult.character);
+assert(light.character.length < okResult.character.length, "load with controllers:false is smaller than the full load");
+const withCount = lightCharacter.stateDefs.find((s) => s.controllerCount > 0);
+const fullState = fullCharacter.stateDefs.find((s) => s.number === withCount?.number);
+assert(withCount !== undefined && withCount.controllers.length === 0 && fullState.controllers.length === withCount.controllerCount, "a state keeps controllerCount when its controllers are left out");
+const oneState = globalThis.OpenKakutouCharacter.loadState(cnsBytes, withCount.number, "cns");
+assert(oneState.error === null && oneState.states.length >= 1 && oneState.states[0].controllers.length === withCount.controllerCount, `loadState gives the controllers of one state (got: ${oneState.error})`);
+assert(globalThis.OpenKakutouCharacter.loadState(cnsBytes, 0, "png").error !== null, "loadState refuses an unknown format");
+
 if (process.exitCode) {
 	console.error("\nsmoke test FAILED");
 } else {

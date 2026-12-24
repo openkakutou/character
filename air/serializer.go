@@ -3,6 +3,8 @@ package air
 import (
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 )
 
 // Serialize writes animations to w as MUGEN/Ikemen GO .air text, emitting
@@ -35,6 +37,9 @@ func Serialize(w io.Writer, animations []Animation) error {
 					return fmt.Errorf("air: writing Loopstart marker for action %d: %w", animation.Number, err)
 				}
 			}
+			if err := writeDirectives(w, animation, i); err != nil {
+				return fmt.Errorf("air: writing action %d frame %d directives: %w", animation.Number, i, err)
+			}
 			if err := writeClsnBoxes(w, "Clsn1", frame.Clsn1); err != nil {
 				return fmt.Errorf("air: writing action %d frame %d: %w", animation.Number, i, err)
 			}
@@ -46,11 +51,39 @@ func Serialize(w io.Writer, animations []Animation) error {
 			}
 		}
 
+		if err := writeDirectives(w, animation, len(animation.Frames)); err != nil {
+			return fmt.Errorf("air: writing action %d directives: %w", animation.Number, err)
+		}
+
 		if _, err := fmt.Fprintln(w); err != nil {
 			return fmt.Errorf("air: writing action %d separator: %w", animation.Number, err)
 		}
 	}
 
+	return nil
+}
+
+// writeDirectives writes the Interpolate lines that point at frame index (one for each time it is in a list;
+// a list past the last frame is written after the last frame).
+func writeDirectives(w io.Writer, animation Animation, index int) error {
+	lists := []struct {
+		name    string
+		indexes []int
+	}{
+		{"Offset", animation.InterpolateOffset}, {"Scale", animation.InterpolateScale},
+		{"Angle", animation.InterpolateAngle}, {"Blend", animation.InterpolateBlend},
+	}
+	for _, list := range lists {
+		for _, at := range list.indexes {
+			matches := at == index || (index == len(animation.Frames) && at > index)
+			if !matches {
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "Interpolate %s\n", list.name); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -85,10 +118,27 @@ func writeFrameLine(w io.Writer, frame Frame) error {
 		_, err := fmt.Fprintf(w, "Pose3D: %s, %d, %d\n", frame.Pose.Clip, frame.Pose.Tick, frame.Time)
 		return err
 	}
+	if frame.XScale != nil || frame.YScale != nil || frame.Angle != nil {
+		// a field the frame does not write stays empty, which Ikemen GO reads as "no change" (anim.go:127-160)
+		fields := []string{floatText(frame.XScale), floatText(frame.YScale), floatText(frame.Angle)}
+		for len(fields) > 0 && fields[len(fields)-1] == "" {
+			fields = fields[:len(fields)-1]
+		}
+		_, err := fmt.Fprintf(w, "%d,%d, %d,%d, %d, %s, %s, %s\n", frame.Group, frame.Image, frame.X, frame.Y, frame.Time, frame.Flip, frame.Blend, strings.Join(fields, ", "))
+		return err
+	}
 	if frame.Flip == FlipNone && frame.Blend == "" {
 		_, err := fmt.Fprintf(w, "%d,%d, %d,%d, %d\n", frame.Group, frame.Image, frame.X, frame.Y, frame.Time)
 		return err
 	}
 	_, err := fmt.Fprintf(w, "%d,%d, %d,%d, %d, %s, %s\n", frame.Group, frame.Image, frame.X, frame.Y, frame.Time, frame.Flip, frame.Blend)
 	return err
+}
+
+// floatText is a frame field that holds a number: the value, or nothing when the frame does not write it.
+func floatText(value *float64) string {
+	if value == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*value, 'g', -1, 64)
 }

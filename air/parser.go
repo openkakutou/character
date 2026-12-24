@@ -261,14 +261,9 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 			continue
 		}
 
-		if isInterpolateDirective(line) {
-			// Ikemen GO's Interpolate directive lines (Offset/Blend/Scale/
-			// Angle) tell the engine to smoothly transition that property
-			// across the animation. They carry no data of their own on this
-			// line and aren't represented on the Animation/Frame model yet
-			// (same "read-path model can't hold everything yet" pattern
-			// already applied to Loopstart, which also isn't stored beyond
-			// LoopStart) — recognizing and skipping the line is enough.
+		if property := interpolateProperty(line); property != "" {
+			span.directives = append(span.directives, directiveLine{property: property, line: i})
+			current.addInterpolation(property, len(current.Frames))
 			continue
 		}
 
@@ -399,6 +394,23 @@ func parsePoseLine(line string) (Frame, error) {
 	return frame, nil
 }
 
+// optionalFloat reads field i of a frame line as a number, nil when the line has no such field, it is empty or it is
+// not a number (Ikemen GO keeps the default then, anim.go:127-160).
+func optionalFloat(fields []string, i int) *float64 {
+	if i >= len(fields) {
+		return nil
+	}
+	text := strings.TrimSpace(fields[i])
+	if text == "" {
+		return nil
+	}
+	value, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return nil
+	}
+	return &value
+}
+
 // validatePose checks the rules of a 3D frame (docs/3d-character-extension.md
 // section 2) shared by the parser and the writer: a non-empty clip with no
 // comma, no ';' and no surrounding blanks, a tick of at least 0, and a
@@ -448,6 +460,7 @@ func fillEmptyActions(animations []Animation, spans []actionSpan, copyOf map[int
 		next := i + 1
 		animations[i].Frames = copyFrames(animations[next].Frames)
 		animations[i].LoopStart = animations[next].LoopStart
+		animations[i].copyInterpolation(animations[next])
 		if target, nextIsCopy := copyOf[next]; nextIsCopy {
 			copyOf[i] = target
 		}
@@ -491,6 +504,7 @@ func resolveCopyActions(animations []Animation, copyOf map[int]int) ([]Animation
 			}
 			animations[idx].Frames = copyFrames(animations[ti].Frames)
 			animations[idx].LoopStart = animations[ti].LoopStart
+			animations[idx].copyInterpolation(animations[ti])
 			resolved = true
 			break
 		}
@@ -507,28 +521,35 @@ func resolveCopyActions(animations []Animation, copyOf map[int]int) ([]Animation
 	return kept, dropped
 }
 
-// interpolateDirectives lists the Ikemen GO ".air" Interpolate directive
-// keywords: a standalone line (no trailing data) telling the engine to
-// smoothly transition that property across the animation.
-var interpolateDirectives = []string{
-	"Interpolate Offset",
-	"Interpolate Blend",
-	"Interpolate Scale",
-	"Interpolate Angle",
+// interpolateProperty is the property ("offset", "scale", "angle" or "blend") of an Interpolate directive line, "" when
+// line is none. Ikemen GO matches the lower case line by prefix (anim.go:397-404), so "Interpolate Offset X" is one.
+func interpolateProperty(line string) string {
+	lower := strings.ToLower(line)
+	switch {
+	case strings.HasPrefix(lower, "interpolate offset"):
+		return "offset"
+	case strings.HasPrefix(lower, "interpolate scale"):
+		return "scale"
+	case strings.HasPrefix(lower, "interpolate angle"):
+		return "angle"
+	case strings.HasPrefix(lower, "interpolate blend"):
+		return "blend"
+	}
+	return ""
 }
 
-// isInterpolateDirective reports whether line is exactly one of the
-// recognized Interpolate directive keywords (case-insensitive). A line that
-// merely starts with "Interpolate" but isn't one of these is not
-// recognized, and falls through to frame-line parsing (and its error) as
-// before.
-func isInterpolateDirective(line string) bool {
-	for _, keyword := range interpolateDirectives {
-		if strings.EqualFold(line, keyword) {
-			return true
-		}
+// addInterpolation records an Interpolate directive that comes before frame index.
+func (a *Animation) addInterpolation(property string, index int) {
+	switch property {
+	case "offset":
+		a.InterpolateOffset = append(a.InterpolateOffset, index)
+	case "scale":
+		a.InterpolateScale = append(a.InterpolateScale, index)
+	case "angle":
+		a.InterpolateAngle = append(a.InterpolateAngle, index)
+	case "blend":
+		a.InterpolateBlend = append(a.InterpolateBlend, index)
 	}
-	return false
 }
 
 // parseClsnDeclarationHeader recognizes a Clsn declaration as Ikemen GO
@@ -695,6 +716,19 @@ func parseFrameLine(line string) (Frame, error) {
 	if len(fields) >= 7 {
 		frame.Blend = BlendMode(strings.TrimSpace(fields[6]))
 	}
+	frame.XScale = optionalFloat(fields, 7)
+	frame.YScale = optionalFloat(fields, 8)
+	if len(fields) >= 10 {
+		frame.Angle = optionalFloat([]string{strings.Join(fields[9:], ",")}, 0)
+	}
 
 	return frame, nil
+}
+
+// copyInterpolation gives a the Interpolate lists of src (a copied action, an action that takes the frames of the next).
+func (a *Animation) copyInterpolation(src Animation) {
+	a.InterpolateOffset = slices.Clone(src.InterpolateOffset)
+	a.InterpolateScale = slices.Clone(src.InterpolateScale)
+	a.InterpolateAngle = slices.Clone(src.InterpolateAngle)
+	a.InterpolateBlend = slices.Clone(src.InterpolateBlend)
 }

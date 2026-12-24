@@ -31,6 +31,12 @@ type frameSpan struct {
 	def      [2][]ClsnBox // Clsn1Default/Clsn2Default boxes in effect at the frame
 }
 
+// directiveLine is the line of an Interpolate directive and its property.
+type directiveLine struct {
+	property string
+	line     int
+}
+
 // defaultDecl is the line of a Clsn1Default or Clsn2Default declaration.
 type defaultDecl struct {
 	kind string
@@ -46,10 +52,11 @@ type actionSpan struct {
 	start  int // first line owned: the leading comment/blank lines above the header
 	end    int // exclusive: the line after the last non-trivia line of the block
 
-	frames    []frameSpan
-	markers   []int         // lines of the Loopstart markers, in file order
-	defaults  []defaultDecl // the Clsn1Default/Clsn2Default declarations, in file order
-	ambiguous bool          // a Copy Action block or an action that takes the frames of the next: only regeneration is safe
+	frames     []frameSpan
+	markers    []int           // lines of the Loopstart markers, in file order
+	directives []directiveLine // the Interpolate directive lines, in file order
+	defaults   []defaultDecl   // the Clsn1Default/Clsn2Default declarations, in file order
+	ambiguous  bool            // a Copy Action block or an action that takes the frames of the next: only regeneration is safe
 }
 
 // splitLines splits source into lines that keep their line ending.
@@ -90,7 +97,15 @@ func trivStart(lines []string, line, floor int) int {
 func frameEqual(a, b Frame) bool {
 	return a.Group == b.Group && a.Image == b.Image && a.X == b.X && a.Y == b.Y &&
 		a.Time == b.Time && a.Flip == b.Flip && a.Blend == b.Blend &&
+		floatEqual(a.XScale, b.XScale) && floatEqual(a.YScale, b.YScale) && floatEqual(a.Angle, b.Angle) &&
 		slices.Equal(a.Clsn1, b.Clsn1) && slices.Equal(a.Clsn2, b.Clsn2) && poseEqual(a.Pose, b.Pose)
+}
+
+func floatEqual(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func poseEqual(a, b *Pose3D) bool {
@@ -102,6 +117,10 @@ func poseEqual(a, b *Pose3D) bool {
 
 func animationEqual(a, b Animation) bool {
 	if a.Number != b.Number || a.LoopStart != b.LoopStart || len(a.Frames) != len(b.Frames) {
+		return false
+	}
+	if !slices.Equal(a.InterpolateOffset, b.InterpolateOffset) || !slices.Equal(a.InterpolateScale, b.InterpolateScale) ||
+		!slices.Equal(a.InterpolateAngle, b.InterpolateAngle) || !slices.Equal(a.InterpolateBlend, b.InterpolateBlend) {
 		return false
 	}
 	for i := range a.Frames {
@@ -331,9 +350,11 @@ func splitTail(line string) (head, tail string) {
 func patchFrameFields(head string, o, n Frame) string {
 	fields := strings.Split(head, ",")
 	vals := []string{strconv.Itoa(n.Group), strconv.Itoa(n.Image), strconv.Itoa(n.X),
-		strconv.Itoa(n.Y), strconv.Itoa(n.Time), string(n.Flip), string(n.Blend)}
+		strconv.Itoa(n.Y), strconv.Itoa(n.Time), string(n.Flip), string(n.Blend),
+		floatText(n.XScale), floatText(n.YScale), floatText(n.Angle)}
 	changed := []bool{o.Group != n.Group, o.Image != n.Image, o.X != n.X, o.Y != n.Y,
-		o.Time != n.Time, o.Flip != n.Flip, o.Blend != n.Blend}
+		o.Time != n.Time, o.Flip != n.Flip, o.Blend != n.Blend,
+		!floatEqual(o.XScale, n.XScale), !floatEqual(o.YScale, n.YScale), !floatEqual(o.Angle, n.Angle)}
 	for i, val := range vals {
 		if !changed[i] {
 			continue
@@ -543,6 +564,12 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 	}
 	edits = append(edits, markerEdits...)
 
+	directiveEdits, directiveText, ok := v.directiveEdits(sp, nu, al, func(pred int) int { return points[pred].at })
+	if !ok {
+		return nil, false, nil
+	}
+	edits = append(edits, directiveEdits...)
+
 	// Inserted frames first, so they precede edits at the same offset.
 	for pred, idxs := range al.inserted {
 		at, def := points[pred].at, points[pred].def
@@ -552,6 +579,7 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 			if markerAt == e && markerAt >= 0 {
 				text += "Loopstart" + v.eol
 			}
+			text += directiveText[e]
 			for t, name := range [2]string{"Clsn1", "Clsn2"} {
 				if !slices.Equal(frameBoxes(f, t), def[t]) {
 					text += v.blockText(name, frameBoxes(f, t), def[t])
@@ -703,6 +731,82 @@ func (v *editEnv) markerEdits(sp actionSpan, nu Animation, al alignment, insertA
 		}
 	}
 	return edits, want, true
+}
+
+// directiveEdits makes the Interpolate directives of an action read as the lists of nu once the frames are inserted
+// and deleted. A directive line points at the frame that follows it, so each existing line is given the number of
+// frames that come before it in the text as it will be, as markerEdits does for Loopstart: a line whose place is wanted
+// stays, the others go, and a place wanted with no line gets one right above its frame. text gives the lines to put above
+// an inserted frame, by its index in nu.Frames; ok is false when a line would go after an inserted last frame.
+func (v *editEnv) directiveEdits(sp actionSpan, nu Animation, al alignment, insertAt func(pred int) int) (edits []textEdit, text map[int]string, ok bool) {
+	text = map[int]string{}
+	frames := len(nu.Frames)
+	lists := map[string][]int{"offset": nu.InterpolateOffset, "scale": nu.InterpolateScale, "angle": nu.InterpolateAngle, "blend": nu.InterpolateBlend}
+	names := map[string]string{"offset": "Offset", "scale": "Scale", "angle": "Angle", "blend": "Blend"}
+	for _, property := range []string{"offset", "scale", "angle", "blend"} {
+		wanted := map[int]int{}
+		for _, at := range lists[property] {
+			wanted[min(at, frames)]++
+		}
+		for _, d := range sp.directives {
+			if d.property != property {
+				continue
+			}
+			position := 0
+			for _, p := range al.pairs {
+				if sp.frames[p[0]].line < d.line {
+					position++
+				}
+			}
+			for pred, idxs := range al.inserted {
+				if insertAt(pred) <= v.off(d.line) {
+					position += len(idxs)
+				}
+			}
+			if wanted[position] > 0 {
+				wanted[position]--
+				continue
+			}
+			edits = append(edits, textEdit{v.off(d.line), v.off(d.line + 1), ""})
+		}
+		var missing []int
+		for at, n := range wanted {
+			for ; n > 0; n-- {
+				missing = append(missing, at)
+			}
+		}
+		sort.Ints(missing)
+		for _, at := range missing {
+			line := "Interpolate " + names[property] + v.eol
+			switch {
+			case at >= frames:
+				last := al.pairedWith(frames - 1)
+				if last < 0 {
+					return nil, nil, false
+				}
+				point := v.off(sp.frames[last].line + 1)
+				edits = append(edits, textEdit{point, point, v.lead(point) + line})
+			default:
+				if b := al.pairedWith(at); b >= 0 {
+					point := v.off(sp.frames[b].start)
+					edits = append(edits, textEdit{point, point, v.lead(point) + line})
+				} else {
+					text[at] += line
+				}
+			}
+		}
+	}
+	return edits, text, true
+}
+
+// pairedWith is the baseline index of the frame e of the edited list, -1 when e is an inserted frame.
+func (al alignment) pairedWith(e int) int {
+	for _, p := range al.pairs {
+		if p[1] == e {
+			return p[0]
+		}
+	}
+	return -1
 }
 
 func (d *Document) applyEdits(base, edited []Animation) ([]byte, error) {

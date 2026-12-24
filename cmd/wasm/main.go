@@ -45,6 +45,8 @@ func main() {
 		"stateSpans":     js.FuncOf(stateSpans),
 		"emptySff":       js.FuncOf(emptySff),
 		"actionSpans":    js.FuncOf(actionSpans),
+		"interpolate":    js.FuncOf(interpolate),
+		"loadState":      js.FuncOf(loadState),
 	}))
 
 	// Registering js.FuncOf callbacks does not keep the Go runtime alive on
@@ -138,6 +140,12 @@ func load(this js.Value, args []js.Value) any {
 		c, err := character.LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes, stateFiles, movelistFiles)
 		if err != nil {
 			return result(nil, err)
+		}
+		if len(args) >= 9 && args[8].Type() == js.TypeObject {
+			c.LeaveOut(character.LeaveOut{
+				Controllers: args[8].Get("controllers").Type() == js.TypeBoolean && !args[8].Get("controllers").Bool(),
+				Sounds:      args[8].Get("sounds").Type() == js.TypeBoolean && !args[8].Get("sounds").Bool(),
+			})
 		}
 
 		data, err := json.Marshal(c)
@@ -314,6 +322,65 @@ func actionSpans(this js.Value, args []js.Value) any {
 			return stateSpansResult(nil, fmt.Errorf("OpenKakutouCharacter.actionSpans: %w", err))
 		}
 		return stateSpansResult(plain, nil)
+	})
+}
+
+// loadState is OpenKakutouCharacter.loadState(bytes, number, format): the states of one state file that have the
+// number, with their controllers, for an app that loaded the character with { controllers: false }. format is "cns"
+// (a .cns or .st), "cmd" or "zss". It returns { states, blocks, error }: states is an array of cns.StateDef, blocks an
+// array of zss.Block with their bodies, null on error.
+func loadState(this js.Value, args []js.Value) any {
+	failed := func(err error) any { return map[string]any{"states": nil, "blocks": nil, "error": err.Error()} }
+	return guard.Recover("loadState", failed, func() any {
+		if len(args) != 3 || args[1].Type() != js.TypeNumber || args[2].Type() != js.TypeString {
+			return failed(fmt.Errorf("OpenKakutouCharacter.loadState: expected 3 arguments (bytes, number, format)"))
+		}
+		data, err := bytesFromJS(args[0])
+		if err != nil {
+			return failed(fmt.Errorf("OpenKakutouCharacter.loadState: bytes: %w", err))
+		}
+		states, blocks, err := character.StatesOfFile(args[2].String(), data, args[1].Int())
+		if err != nil {
+			return failed(err)
+		}
+		raw, err := json.Marshal(map[string]any{"states": states, "blocks": blocks})
+		if err != nil {
+			return failed(err)
+		}
+		var plain map[string]any
+		if err := json.Unmarshal(raw, &plain); err != nil {
+			return failed(err)
+		}
+		if plain["states"] == nil {
+			plain["states"] = []any{}
+		}
+		if plain["blocks"] == nil {
+			plain["blocks"] = []any{}
+		}
+		plain["error"] = nil
+		return plain
+	})
+}
+
+// interpolate is OpenKakutouCharacter.interpolate(animationJSON, element, ticks): animationJSON is the JSON string of
+// one air.Animation (as load gives it), element the index of the drawn frame, ticks the ticks spent in it. It returns
+// { interpolation, error }: interpolation is { offsetX, offsetY, scaleX, scaleY, angle, blended, srcAlpha, dstAlpha },
+// what the action's Interpolate directives add to that element (see air.Interpolate).
+func interpolate(this js.Value, args []js.Value) any {
+	failed := func(err error) any { return map[string]any{"interpolation": nil, "error": err.Error()} }
+	return guard.Recover("interpolate", failed, func() any {
+		if len(args) != 3 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeNumber || args[2].Type() != js.TypeNumber {
+			return failed(fmt.Errorf("OpenKakutouCharacter.interpolate: expected 3 arguments (animationJSON, element, ticks)"))
+		}
+		var animation air.Animation
+		if err := json.Unmarshal([]byte(args[0].String()), &animation); err != nil {
+			return failed(fmt.Errorf("OpenKakutouCharacter.interpolate: animationJSON: %w", err))
+		}
+		got := air.Interpolate(animation, args[1].Int(), args[2].Int())
+		return map[string]any{"interpolation": map[string]any{
+			"offsetX": got.OffsetX, "offsetY": got.OffsetY, "scaleX": got.ScaleX, "scaleY": got.ScaleY, "angle": got.Angle,
+			"blended": got.Blended, "srcAlpha": got.SrcAlpha, "dstAlpha": got.DstAlpha,
+		}, "error": nil}
 	})
 }
 

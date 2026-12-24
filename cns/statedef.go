@@ -163,6 +163,9 @@ type StateDef struct {
 	// Controllers are the state controllers ([State N] blocks) that run
 	// while this state is active, in file order.
 	Controllers []Controller `json:"controllers"`
+	// ControllerCount is how many controllers the state has when Controllers was left out of a loaded
+	// Character (Character.LeaveOut); 0 otherwise.
+	ControllerCount int `json:"controllerCount,omitempty"`
 }
 
 // TriggerLine is one "triggerall" or "trigger<N>" line of a controller.

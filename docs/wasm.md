@@ -319,6 +319,50 @@ const { spans, error } = globalThis.OpenKakutouCharacter.stateSpans(cnsOrCmdByte
 
 Says where each block of a `.cns`, `.st` or `.cmd` file stands, for an editor that shows a state as the text of its file (the bytes can be the file or what `saveCns`/`saveCmd` returned). `spans` is an array in file order of `{ kind, number, index, headerLine, startLine, endLine }`: `kind` is `"preamble"` (lines before the first header), `"state"` (a `[Statedef N]` with its `[State ...]` blocks; `number` as `StateDef.Number`, `index` its place among the states) or `"other"` (another closed bracket block such as `[Command]`). Lines are 1-based and `endLine` is inclusive. The spans cover every line once: a block starts at the blank and comment-only lines just above its header and ends before the next block. A BOM is not a line; CRLF, LF and a lone CR end a line; a last line with no ending counts. A `.cmd` without a `[Statedef -1]` header has no span for its implicit state. `error` is a string, `spans` `null`, when the bytes cannot be read.
 
+## `actionSpans`
+
+```js
+const { spans, error } = globalThis.OpenKakutouCharacter.actionSpans(airBytes);
+```
+
+The lines of each action of an `.air`, for a "see the source" view. `spans` is an array in file order of
+`{ number, index, headerLine, startLine, endLine, defaults, frames }`: `defaults` are the `Clsn1Default`/`Clsn2Default`
+declarations (`{ kind, line }`), `frames` the frames the action reads in its own text (`{ index, line, startLine, clsn }`,
+`clsn` being the `{ kind: "Clsn1"|"Clsn2", line }` declarations above the frame). Lines are 1-based, `endLine` inclusive;
+`startLine` takes the comments above the header; an action that copies another has no frame. See decision 044.
+
+## `interpolate`
+
+```js
+const { interpolation, error } = globalThis.OpenKakutouCharacter.interpolate(JSON.stringify(animation), element, ticks);
+```
+
+What the `Interpolate Offset|Scale|Angle|Blend` lines of an action add to the element being drawn, at `ticks` ticks into it
+(Ikemen GO `anim.go` `UpdateInterpolation`): `{ offsetX, offsetY, scaleX, scaleY, angle, blended, srcAlpha, dstAlpha }`.
+Add the offset, scale and angle to the element's own; `srcAlpha` and `dstAlpha` are the element's alphas at this tick when
+`blended`. The animation is the `Animation` of `load` (its `interpolateOffset`, `interpolateScale`, `interpolateAngle`
+and `interpolateBlend` lists hold, for each directive, the index of the frame that follows the line; a frame's `xScale`,
+`yScale` and `angle` are present when the frame line writes them). Nothing moves for a held element (time -1) or one of no
+time, nor at tick 0. See decision 045.
+
+## A lighter `load`
+
+`load` takes a ninth argument, an options object, and `loadState` gives back what it left out:
+
+```js
+const r = OpenKakutouCharacter.load(def, air, sff, cns, snd, cmd, stateFiles, movelistFiles, { controllers: false, sounds: false });
+const { states, blocks, error } = OpenKakutouCharacter.loadState(fileBytes, 170, "cns"); // "cns", "cmd" or "zss"
+```
+
+- `controllers: false` empties `controllers` of every state (in `stateDefs`, `commands.states` and the parts of `states`) and
+  puts their number in `controllerCount`, and empties the `body` of every `.zss` block. `sounds: false` leaves `sounds`
+  empty (the decoded PCM, most of the JSON of a character whose `.snd` is passed). Without the object, or with `true`,
+  nothing is left out: the call is the one it was.
+- `loadState(bytes, number, format)` reads one state file (the file named by `parts[].file`) and returns the states with that
+  number (`states`, with their controllers) or, for a `.zss`, the blocks (`blocks`, with their bodies). It does not
+  load the character again.
+- What it weighs is in decision 046.
+
 ## Verifying a build
 
 `cmd/wasm/smoke.mjs` is a Node.js harness that loads a built module the same

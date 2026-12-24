@@ -59,8 +59,14 @@ type Frame struct {
 	Time  int       `json:"time"`
 	Flip  Flip      `json:"flip"`
 	Blend BlendMode `json:"blend"`
-	Clsn1 []ClsnBox `json:"clsn1"`
-	Clsn2 []ClsnBox `json:"clsn2"`
+	// XScale, YScale and Angle are the optional fields after Blend of a frame line (anim.go:127-160): nil when the
+	// line does not write them (a scale of 1 and an angle of 0). Read-only for a save: a frame that changes them
+	// is written again with all its fields.
+	XScale *float64  `json:"xScale,omitempty"`
+	YScale *float64  `json:"yScale,omitempty"`
+	Angle  *float64  `json:"angle,omitempty"`
+	Clsn1  []ClsnBox `json:"clsn1"`
+	Clsn2  []ClsnBox `json:"clsn2"`
 	// Pose is set on an OpenKakutou 3D frame ("Pose3D:" line, see
 	// docs/3d-character-extension.md) and nil on a sprite frame. A 3D frame
 	// has Group and Image of -1 (so it is blank for every sprite consumer),
@@ -94,4 +100,13 @@ type Animation struct {
 	Number    int     `json:"number"`
 	Frames    []Frame `json:"frames"`
 	LoopStart int     `json:"loopStart"`
+	// InterpolateOffset, InterpolateScale, InterpolateAngle and InterpolateBlend list the frames an
+	// "Interpolate Offset|Scale|Angle|Blend" directive of the action points at: each value is the number of
+	// frames read before the directive (anim.go:397-404), so the frame that follows the line. From a frame to the
+	// next one, when the next one is in a list, the property moves between their values over the first frame's
+	// time; see Interpolate. A value equal to len(Frames) follows the last frame and has no effect.
+	InterpolateOffset []int `json:"interpolateOffset,omitempty"`
+	InterpolateScale  []int `json:"interpolateScale,omitempty"`
+	InterpolateAngle  []int `json:"interpolateAngle,omitempty"`
+	InterpolateBlend  []int `json:"interpolateBlend,omitempty"`
 }

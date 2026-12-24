@@ -205,6 +205,7 @@ func TestSerializeEditedInsertedFrameGoesRightAfterItsPredecessorWithItsOwnClsn(
 	got := editedOutput(t, src, func(a []Animation) []Animation {
 		f := Frame{Group: 7, Time: 4, Clsn1: []ClsnBox{{1, 2, 3, 4}}}
 		a[0].Frames = []Frame{a[0].Frames[0], f, a[0].Frames[1]}
+		a[0].InterpolateOffset = []int{2} // the directive still points at the frame it was above
 		return a
 	})
 	want := "[Begin Action 0]\n0,0, 0,0, 1 ;one\nClsn1: 1\n Clsn1[0] = 1,2,3,4\n7,0, 0,0, 4\nInterpolate Offset\n0,2, 0,0, 3\n"

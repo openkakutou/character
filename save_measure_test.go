@@ -260,6 +260,13 @@ func baseMeasureKinds() []measureKind {
 								if a.LoopStart > j {
 									a.LoopStart++ // the loop still starts at the same frame
 								}
+								for _, list := range [][]int{a.InterpolateOffset, a.InterpolateScale, a.InterpolateAngle, a.InterpolateBlend} {
+									for k := range list {
+										if list[k] > j {
+											list[k]++ // a directive still points at the frame it was above
+										}
+									}
+								}
 								return true
 							}
 						}
@@ -278,6 +285,11 @@ func baseMeasureKinds() []measureKind {
 						a.Frames = a.Frames[:last]
 						if a.LoopStart >= len(a.Frames) {
 							a.LoopStart = 0 // a loop start never reads past the frames
+						}
+						for _, list := range [][]int{a.InterpolateOffset, a.InterpolateScale, a.InterpolateAngle, a.InterpolateBlend} {
+							for k := range list {
+								list[k] = min(list[k], len(a.Frames))
+							}
 						}
 						return true
 					})
