@@ -591,6 +591,21 @@ const lineCount = new TextDecoder().decode(cnsBytes).replace(/\n$/, "").split("\
 assert(spansResult.spans[spansResult.spans.length - 1].endLine === lineCount, "the last span ends on the last line of the file");
 assert(globalThis.OpenKakutouCharacter.stateSpans().error !== null, "stateSpans without an argument reports an error");
 
+// saveSff from nothing: empty bytes start a version 2 sheet, emptySff(1) a version 1 sheet; the only sprite can go.
+{
+	const px = new Uint8Array([200, 10, 10, 255, 10, 200, 10, 255]);
+	const edits = [{ kind: "add", group: 0, image: 0, width: 2, height: 1, colors: "rgba", pixels: 0 }];
+	const fromNothing = saveSff(new Uint8Array(0), edits, [px]);
+	assert(fromNothing.error === null && fromNothing.bytes[15] === 2, `saveSff from empty bytes gives a version 2 sheet (got: ${fromNothing.error})`);
+	const blank1 = globalThis.OpenKakutouCharacter.emptySff(1);
+	assert(blank1.error === null && blank1.sheet[15] === 1, "emptySff(1) is a version 1 sheet");
+	const v1 = saveSff(blank1.sheet, edits, [px]);
+	assert(v1.error === null && v1.bytes[15] === 1, `saveSff from emptySff(1) gives a version 1 sheet (got: ${v1.error})`);
+	const emptied = saveSff(v1.bytes, [{ kind: "delete", group: 0, image: 0 }], []);
+	assert(emptied.error === null, `saveSff deleting the only sprite gives an empty sheet (got: ${emptied.error})`);
+	assert(globalThis.OpenKakutouCharacter.emptySff(3).error !== null, "emptySff(3) reports an error");
+}
+
 if (process.exitCode) {
 	console.error("\nsmoke test FAILED");
 } else {

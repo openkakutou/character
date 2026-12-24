@@ -43,6 +43,7 @@ func main() {
 		"saveZss":        js.FuncOf(saveZss),
 		"saveSff":        js.FuncOf(saveSff),
 		"stateSpans":     js.FuncOf(stateSpans),
+		"emptySff":       js.FuncOf(emptySff),
 	}))
 
 	// Registering js.FuncOf callbacks does not keep the Go runtime alive on
@@ -236,6 +237,23 @@ func loadCmdResult(commandFileJSON []byte, err error) map[string]any {
 		return map[string]any{"commandFile": nil, "error": err.Error()}
 	}
 	return map[string]any{"commandFile": string(commandFileJSON), "error": nil}
+}
+
+// emptySff is OpenKakutouCharacter.emptySff(version): a sheet of no sprite, version 1 or 2, as a Uint8Array to
+// start a sheet from with saveSff (empty bytes start a version 2 sheet). It returns { sheet, error }.
+func emptySff(this js.Value, args []js.Value) any {
+	return guard.Recover("emptySff", func(err error) any { return map[string]any{"sheet": nil, "error": err.Error()} }, func() any {
+		if len(args) != 1 || args[0].Type() != js.TypeNumber {
+			return map[string]any{"sheet": nil, "error": "OpenKakutouCharacter.emptySff: expected 1 argument (version, 1 or 2)"}
+		}
+		blank := character.EmptySff(args[0].Int())
+		if blank == nil {
+			return map[string]any{"sheet": nil, "error": fmt.Sprintf("OpenKakutouCharacter.emptySff: version %d is not 1 or 2", args[0].Int())}
+		}
+		out := js.Global().Get("Uint8Array").New(len(blank))
+		js.CopyBytesToJS(out, blank)
+		return map[string]any{"sheet": out, "error": nil}
+	})
 }
 
 // stateSpans is OpenKakutouCharacter.stateSpans(bytes) as seen from JS: bytes is a Uint8Array holding a

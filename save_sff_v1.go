@@ -638,8 +638,11 @@ func keepV1Pictures(sprites []v1Entry, before v1Snapshot, oldOf []int) error {
 	}
 	finalSet := finalResolver.recolouredSet()
 	for j := range sprites {
-		want := before.views[max(oldOf[j], 0)]
-		if oldOf[j] < 0 || !want.ok {
+		if oldOf[j] < 0 {
+			continue
+		}
+		want := before.views[oldOf[j]]
+		if !want.ok {
 			continue
 		}
 		if !finalResolver.views[j].sameAs(want) || !finalResolver.recolouredAsBefore(j, finalSet, before.recoloured[oldOf[j]]) {

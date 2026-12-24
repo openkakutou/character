@@ -263,7 +263,13 @@ globalThis.OpenKakutouCharacter.saveSff(originalSffBytes, editsJSON, buffers)
 ```
 
 - `originalSffBytes` is the sheet as loaded. It is sent once, whatever the
-  number of edits.
+  number of edits. To start a sheet that has no file yet, send empty bytes
+  (`new Uint8Array(0)`) for a version 2 sheet, or
+  `OpenKakutouCharacter.emptySff(1).sheet` for a version 1 sheet
+  (`emptySff(2)` gives the version 2 one): the first sprite added gives the sheet
+  its palette (version 1, whose first sprite owns it) or its bank or true colour
+  (version 2). Deleting the only sprite leaves a sheet of no sprite, which is a
+  valid start for the next add.
 - `editsJSON` is a JSON string of an array of edits, applied in order:
   `{ kind, group, image, width, height, axisX?, axisY?, colors, pixels, palette? }`.
   `kind` is `"add"`, `"replace"` or `"delete"` (a delete needs only `kind`,

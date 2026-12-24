@@ -86,6 +86,9 @@ func SerializeSff(original []byte, edits []SpriteEdit) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if len(original) == 0 {
+		original = EmptySff(2)
+	}
 	if len(original) < 16 {
 		return nil, errors.New("sff: the sheet is shorter than its header")
 	}
@@ -93,6 +96,26 @@ func SerializeSff(original []byte, edits []SpriteEdit) ([]byte, error) {
 		return serializeV2Sheet(original, edits)
 	}
 	return serializeV1Sheet(original, edits)
+}
+
+// EmptySff is a sheet of no sprite: version 1 (version 1) or version 2.01 (version 2), nil for another
+// version. It is what a creator that starts a sheet gives SerializeSff for a version 1 sheet; empty bytes
+// start a version 2 sheet. The first sprite added gives the sheet its palette or its true colour.
+func EmptySff(version int) []byte {
+	var buf bytes.Buffer
+	switch version {
+	case 1:
+		if err := sff.SerializeV1(&buf, [4]byte{0, 0, 0, 1}, false, nil); err != nil {
+			return nil
+		}
+	case 2:
+		if err := sff.SerializeV2(&buf, [4]byte{0, 1, 0, 2}, nil, nil); err != nil {
+			return nil
+		}
+	default:
+		return nil
+	}
+	return buf.Bytes()
 }
 
 func spriteName(group, image int) string {
