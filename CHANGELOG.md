@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-24
+
 ### Added
 - `SerializeSff` and the WASM call `saveSff` write a sprite sheet (v1 or v2) with sprites added, replaced and deleted: the original bytes are sent once, the edits are a list whose pixels travel in typed arrays. A sprite no edit names keeps its picture, axis and palette, and the palette files that recolour it, as Ikemen GO reads the sheet (not as the sff library does, which differs for links and for the palette marker), including one that linked to, copied or shared the palette of a replaced or deleted sprite; a sprite key held twice is deleted twice. A sprite a palette file reaches takes only colours of that palette (a replace of it, or an add or replace of (0,0) or (9000,0), with others is refused), a new v2 palette bank is made outside group 1, and a bank of group 1 other than (1,1) is never the target of an image. An image that does not fit the sheet (more than 255 colours in a v1 sheet, true colour in a sheet of version 2.00, a size or a number over what the format holds) is refused with the sprite named.
 - `LoadFSLazySounds` and `Character.Sound`: the sounds are listed from the .snd file's index at load and each is decoded the first time it is asked for; a broken sound's `Error` shows then, not at load.
@@ -428,7 +430,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `.sff` v1 sprites can now have their actual decoded pixel data resolved through the same public API as their palette, so a caller can get a sprite's real image, not just its dimensions; validated against real, unmodified MUGEN/Ikemen character files rather than only hand-built test data, which surfaced and fixed two long-standing decoding inaccuracies for real files — a sprite whose stored "linked sprite" reference points at itself or a later sprite now correctly falls back to its own image instead of misreading unrelated data, and a sprite's own color palette is now located correctly for every real file layout, not just the common case; a sprite with a corrupted or nonsensical declared size now falls back to a blank placeholder image instead of risking a crash
 - A character (name, animations, sprites, combat logic) can now be loaded directly in a web browser, no local Go installation required: tagging a new release automatically publishes a downloadable WebAssembly build of the library alongside the small glue file it needs to run
 
-[Unreleased]: https://github.com/openkakutou/character/compare/v0.36.1...HEAD
+[Unreleased]: https://github.com/openkakutou/character/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/openkakutou/character/compare/v0.36.1...v0.37.0
 [0.36.1]: https://github.com/openkakutou/character/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/openkakutou/character/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/openkakutou/character/compare/v0.34.0...v0.35.0
