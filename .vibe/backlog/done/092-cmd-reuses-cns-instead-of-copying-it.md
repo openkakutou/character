@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 ---
 # `cmd` reuses `cns` instead of copying it
 
@@ -8,7 +8,8 @@ Found by the audit of 2026-11-21 (medium). `cmd` copies from `cns` the header-at
 
 ## Acceptance Criteria
 - [x] `cns` exposes the header classifier (or an internal package holds it) and `cmd` uses it
-- [ ] The line-edit helpers live once (e.g. `internal/lineedit`) and both packages use them
+- [x] The line-edit helpers live once (e.g. `internal/lineedit`) and both packages use them
 
 ## Notes
 Partly done 2026-12-24: the header classifier was already `cns.IsStatedefHeader`/`IsStateHeader` and `cmd` uses it; `align`, `pair` and `render` now live once in `internal/lineedit`. `patchLine` (the two differ on the `=` they look for), `editPlan` and the apply loop are still copied.
+Done 2026-12-24 (decisions 042, 043): `internal/lineedit` holds `Align`, `Render`, `Plan` (with `Apply`) and `PatchLine`; the header classifier was already `cns.IsStatedefHeader`/`IsStateHeader`.

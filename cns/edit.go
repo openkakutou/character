@@ -213,48 +213,11 @@ func indexSource(src []byte) *sourceIndex {
 }
 
 type plan struct {
-	idx  *sourceIndex
-	del  []bool
-	repl map[int]string
-	ins  map[int][]string
+	idx *sourceIndex
+	*lineedit.Plan
 }
 
-func (p *plan) insert(at int, text string) { p.ins[at] = append(p.ins[at], text) }
-
-func (p *plan) remove(from, to int) {
-	for i := from; i < to; i++ {
-		p.del[i] = true
-	}
-}
-
-func (p *plan) gen(text string) string {
-	return strings.ReplaceAll(text, "\n", p.idx.eol)
-}
-
-// patchLine replaces the value of the "key = value" line raw with val,
-// keeping everything else: indentation, key spelling, spacing, quotes, the
-// trailing comment and the line terminator.
-func patchLine(raw, val string) string {
-	content := strings.TrimRight(raw, "\r\n")
-	term := raw[len(content):]
-	end := len(content)
-	if semi := strings.IndexByte(content, ';'); semi >= 0 {
-		end = semi
-	}
-	eq := equalIndex(content[:end])
-	vs := eq + 1
-	for vs < end && (content[vs] == ' ' || content[vs] == '\t') {
-		vs++
-	}
-	ve := end
-	for ve > vs && (content[ve-1] == ' ' || content[ve-1] == '\t') {
-		ve--
-	}
-	if old := content[vs:ve]; len(old) >= 2 && old[0] == '"' && old[len(old)-1] == '"' {
-		val = `"` + val + `"`
-	}
-	return content[:vs] + val + content[ve:] + term
-}
+func patchLine(raw, val string) string { return lineedit.PatchLine(raw, val, equalIndex) }
 
 func ctrlEqual(a, b Controller) bool {
 	return a.Type == b.Type && slices.Equal(a.Triggers, b.Triggers) && maps.Equal(a.Parameters, b.Parameters)
@@ -279,7 +242,7 @@ func (p *plan) editState(sp stateSpan, b, e StateDef) error {
 	if b.Number != e.Number || b.NumberRaw != e.NumberRaw {
 		raw := idx.lines[sp.header]
 		_, _, start, end := parseStatedefNumber(raw)
-		p.repl[sp.header] = raw[:start] + numberText(e) + raw[end:]
+		p.Repl[sp.header] = raw[:start] + numberText(e) + raw[end:]
 	}
 	bf, ef := headerFields(b), headerFields(e)
 	var added []string
@@ -289,13 +252,13 @@ func (p *plan) editState(sp stateSpan, b, e StateDef) error {
 		}
 		if lines := sp.fields[ef[k].key]; len(lines) > 0 {
 			first := lines[0] // the first line of a name counts
-			p.repl[first] = patchLine(idx.lines[first], ef[k].value)
+			p.Repl[first] = patchLine(idx.lines[first], ef[k].value)
 		} else {
-			added = append(added, p.gen(ef[k].key+" = "+ef[k].value+"\n"))
+			added = append(added, p.Gen(ef[k].key+" = "+ef[k].value+"\n"))
 		}
 	}
 	for _, t := range added {
-		p.insert(sp.lastKV+1, t)
+		p.Insert(sp.lastKV+1, t)
 	}
 
 	lastSrc := -1
@@ -304,7 +267,7 @@ func (p *plan) editState(sp stateSpan, b, e StateDef) error {
 	}) {
 		switch {
 		case pr.J < 0:
-			p.remove(sp.ctrls[pr.I].trivia, sp.ctrls[pr.I].end)
+			p.Remove(sp.ctrls[pr.I].trivia, sp.ctrls[pr.I].end)
 		case pr.I < 0:
 			text, err := blockText(func(w io.Writer) error { return writeController(w, e.Number, e.Controllers[pr.J]) })
 			if err != nil {
@@ -314,7 +277,7 @@ func (p *plan) editState(sp stateSpan, b, e StateDef) error {
 			if lastSrc >= 0 {
 				at = sp.ctrls[lastSrc].end
 			}
-			p.insert(at, p.gen("\n"+text))
+			p.Insert(at, p.Gen("\n"+text))
 		default:
 			lastSrc = pr.I
 			if err := p.editController(sp.ctrls[pr.I], e.Number, b.Controllers[pr.I], e.Controllers[pr.J]); err != nil {
@@ -332,20 +295,20 @@ func (p *plan) editController(cs ctrlSpan, number int, b, e Controller) error {
 	idx := p.idx
 	if b.Type != e.Type {
 		if cs.typeLine >= 0 {
-			p.repl[cs.typeLine] = patchLine(idx.lines[cs.typeLine], e.Type)
+			p.Repl[cs.typeLine] = patchLine(idx.lines[cs.typeLine], e.Type)
 		} else {
-			p.insert(cs.header+1, p.gen("type = "+e.Type+"\n"))
+			p.Insert(cs.header+1, p.Gen("type = "+e.Type+"\n"))
 		}
 	}
 
 	// triggers: by index onto their source lines
 	for k := 0; k < len(cs.triggers) && k < len(e.Triggers); k++ {
 		if b.Triggers[k] != e.Triggers[k] {
-			p.repl[cs.triggers[k].line] = patchLine(idx.lines[cs.triggers[k].line], e.Triggers[k])
+			p.Repl[cs.triggers[k].line] = patchLine(idx.lines[cs.triggers[k].line], e.Triggers[k])
 		}
 	}
 	for k := len(e.Triggers); k < len(cs.triggers); k++ {
-		p.remove(cs.triggers[k].line, cs.triggers[k].line+1)
+		p.Remove(cs.triggers[k].line, cs.triggers[k].line+1)
 	}
 	if len(e.Triggers) > len(cs.triggers) {
 		anchor, next := cs.header, 1
@@ -360,7 +323,7 @@ func (p *plan) editController(cs ctrlSpan, number int, b, e Controller) error {
 			}
 		}
 		for k := len(cs.triggers); k < len(e.Triggers); k++ {
-			p.insert(anchor+1, p.gen(fmt.Sprintf("trigger%d = %s\n", next, e.Triggers[k])))
+			p.Insert(anchor+1, p.Gen(fmt.Sprintf("trigger%d = %s\n", next, e.Triggers[k])))
 			next++
 		}
 	}
@@ -374,13 +337,13 @@ func (p *plan) editController(cs ctrlSpan, number int, b, e Controller) error {
 			added = append(added, key)
 		case old != val:
 			line := cs.params[key][0]
-			p.repl[line] = patchLine(idx.lines[line], val)
+			p.Repl[line] = patchLine(idx.lines[line], val)
 		}
 	}
 	for key := range b.Parameters {
 		if _, still := e.Parameters[key]; !still {
 			for _, line := range cs.params[key] { // the lines Ikemen GO skips would count once the first is gone
-				p.remove(line, line+1)
+				p.Remove(line, line+1)
 			}
 		}
 	}
@@ -390,20 +353,20 @@ func (p *plan) editController(cs ctrlSpan, number int, b, e Controller) error {
 		anchor = cs.lastKV
 	}
 	for _, key := range added {
-		p.insert(anchor+1, p.gen(key+" = "+e.Parameters[key]+"\n"))
+		p.Insert(anchor+1, p.Gen(key+" = "+e.Parameters[key]+"\n"))
 	}
 	return nil
 }
 
 func (idx *sourceIndex) edit(w io.Writer, base, edited []StateDef) error {
-	p := &plan{idx: idx, del: make([]bool, len(idx.lines)), repl: map[int]string{}, ins: map[int][]string{}}
+	p := &plan{idx: idx, Plan: lineedit.NewPlan(idx.lines, idx.eol)}
 	lastSrc := -1
 	for _, pr := range lineedit.Align(len(base), len(edited), func(i, j int) bool {
 		return base[i].Number == edited[j].Number && base[i].NumberRaw == edited[j].NumberRaw
 	}) {
 		switch {
 		case pr.J < 0:
-			p.remove(idx.states[pr.I].trivia, idx.states[pr.I].end)
+			p.Remove(idx.states[pr.I].trivia, idx.states[pr.I].end)
 		case pr.I < 0:
 			text, err := blockText(func(w io.Writer) error { return Serialize(w, []StateDef{edited[pr.J]}) })
 			if err != nil {
@@ -411,13 +374,13 @@ func (idx *sourceIndex) edit(w io.Writer, base, edited []StateDef) error {
 			}
 			switch {
 			case lastSrc >= 0:
-				p.insert(idx.states[lastSrc].end, p.gen("\n"+text))
+				p.Insert(idx.states[lastSrc].end, p.Gen("\n"+text))
 			case len(idx.states) > 0:
-				p.insert(idx.states[0].trivia, p.gen(text+"\n"))
+				p.Insert(idx.states[0].trivia, p.Gen(text+"\n"))
 			case len(idx.lines) > 0:
-				p.insert(len(idx.lines), p.gen("\n"+text))
+				p.Insert(len(idx.lines), p.Gen("\n"+text))
 			default:
-				p.insert(0, p.gen(text))
+				p.Insert(0, p.Gen(text))
 			}
 		default:
 			lastSrc = pr.I
@@ -430,26 +393,8 @@ func (idx *sourceIndex) edit(w io.Writer, base, edited []StateDef) error {
 		}
 	}
 
-	var out bytes.Buffer
-	put := func(s string) {
-		if out.Len() > 0 && out.Bytes()[out.Len()-1] != '\n' {
-			out.WriteString(idx.eol)
-		}
-		out.WriteString(s)
-	}
-	for i := 0; i <= len(idx.lines); i++ {
-		for _, t := range p.ins[i] {
-			put(t)
-		}
-		switch {
-		case i == len(idx.lines) || p.del[i]:
-		case p.repl[i] != "":
-			put(p.repl[i])
-		default:
-			put(idx.lines[i])
-		}
-	}
-	if _, err := w.Write(out.Bytes()); err != nil {
+	out := p.Apply()
+	if _, err := w.Write(out); err != nil {
 		return fmt.Errorf("cns: writing edited document: %w", err)
 	}
 	return nil

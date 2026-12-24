@@ -135,7 +135,7 @@ func TestSerializeEdited_AddedStatedef_GoesAfterPredecessorBeforeUnrelatedSectio
 	got := editSerialize(t, editSrc, func(d *Document) {
 		d.StateDefs = append(d.StateDefs, StateDef{Number: 10, Type: StateTypeAir})
 	})
-	add := "\n[Statedef 10]\ntype = A\nmovetype = \nphysics = \nanim = 0\nctrl = 0\npoweradd = 0\njuggle = 0\nfacep2 = 0\nhitdefpersist = 0\nmovehitpersist = 0\nhitcountpersist = 0\nsprpriority = 0\n"
+	add := "\n[Statedef 10]\ntype = A\nmovetype = \nphysics = \n"
 	want := strings.Replace(editSrc, "X = 3\n", "X = 3\n"+add, 1)
 	if got != want {
 		t.Errorf("got:\n%q\nwant:\n%q", got, want)
@@ -240,7 +240,7 @@ func TestSerializeEdited_StatedefWithNoSurvivingPredecessor_PrependedBeforeFirst
 	got := editSerialize(t, src, func(d *Document) {
 		d.StateDefs = append([]StateDef{{Number: 1, Type: StateTypeStanding}}, d.StateDefs...)
 	})
-	add := "[Statedef 1]\ntype = S\nmovetype = \nphysics = \nanim = 0\nctrl = 0\npoweradd = 0\njuggle = 0\nfacep2 = 0\nhitdefpersist = 0\nmovehitpersist = 0\nhitcountpersist = 0\nsprpriority = 0\n"
+	add := "[Statedef 1]\ntype = S\nmovetype = \nphysics = \n"
 	want := "[Data]\nlife = 1\n" + add + "\n\n; first\n[Statedef 5]\ntype = S\n"
 	if got != want {
 		t.Errorf("got:\n%q\nwant:\n%q", got, want)
@@ -248,7 +248,7 @@ func TestSerializeEdited_StatedefWithNoSurvivingPredecessor_PrependedBeforeFirst
 }
 
 func TestSerializeEdited_StatedefAddedToFileWithoutStatesAndToEmptySource(t *testing.T) {
-	add := "[Statedef 3]\ntype = S\nmovetype = \nphysics = \nanim = 0\nctrl = 0\npoweradd = 0\njuggle = 0\nfacep2 = 0\nhitdefpersist = 0\nmovehitpersist = 0\nhitcountpersist = 0\nsprpriority = 0\n"
+	add := "[Statedef 3]\ntype = S\nmovetype = \nphysics = \n"
 	mutate := func(d *Document) { d.StateDefs = []StateDef{{Number: 3, Type: StateTypeStanding}} }
 	src := "[Data]\r\nlife = 1\r\n"
 	got := editSerialize(t, src, mutate)

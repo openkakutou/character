@@ -154,8 +154,11 @@ type StateDef struct {
 	// omitted: Ikemen GO then keeps the fighter's current value instead of
 	// applying a default (bytecode.go:5444-5512, commit 54d4148a), which the
 	// typed fields cannot tell apart from a written 0. nil when the header
-	// writes none of them. Read-only: Serialize writes from the typed fields
-	// and HeaderExprs.
+	// writes none of them. Serialize writes a field that is here (with the
+	// typed value, or HeaderExprs'), one that has a HeaderExprs entry or a typed
+	// value other than 0, and "velset" from this map; a field that is none of
+	// these is left out. A state made by an editor therefore sends the typed
+	// value and, for a field it means to write as 0, an entry here.
 	Written map[string]string `json:"written"`
 	// Controllers are the state controllers ([State N] blocks) that run
 	// while this state is active, in file order.

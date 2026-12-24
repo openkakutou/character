@@ -36,15 +36,7 @@ func TestSerialize_SingleStatedefWithController_ProducesExpectedText(t *testing.
 type = S
 movetype = I
 physics = S
-anim = 0
 ctrl = 1
-poweradd = 0
-juggle = 0
-facep2 = 0
-hitdefpersist = 0
-movehitpersist = 0
-hitcountpersist = 0
-sprpriority = 0
 
 [State 0]
 type = ChangeState
@@ -264,17 +256,31 @@ func withoutWritten(states []StateDef) []StateDef {
 	return out
 }
 
-func TestSerialize_WritesEveryHeaderField_SoReparsedWrittenListsThemAll(t *testing.T) {
-	var buf bytes.Buffer
-	if err := Serialize(&buf, []StateDef{{Number: 20, Type: StateTypeStanding}}); err != nil {
-		t.Fatal(err)
+// Written tells a field written as 0 from one the source left out: Serialize writes the first and not the
+// second, because Ikemen GO keeps the fighter's value for an omitted field and sets it for a written one.
+func TestSerialize_HeaderFieldsAreWrittenWhenTheModelSaysSo(t *testing.T) {
+	read := func(state StateDef) StateDef {
+		var buf bytes.Buffer
+		if err := Serialize(&buf, []StateDef{state}); err != nil {
+			t.Fatal(err)
+		}
+		reparsed, err := Parse(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reparsed[0]
 	}
-	reparsed, err := Parse(&buf)
-	if err != nil {
-		t.Fatal(err)
+	bare := read(StateDef{Number: 20, Type: StateTypeStanding})
+	if len(bare.Written) != 0 {
+		t.Errorf("a state that sets nothing wrote %v", bare.Written)
 	}
-	if got := reparsed[0].Written["ctrl"]; got != "0" {
-		t.Errorf("Written[ctrl] = %q, want 0: a fresh Serialize writes ctrl even when the source omitted it", got)
+	written := read(StateDef{Number: 20, Type: StateTypeStanding, Written: map[string]string{"ctrl": "0", "velset": "1,0"}})
+	if written.Written["ctrl"] != "0" || written.Written["velset"] != "1,0" || len(written.Written) != 2 {
+		t.Errorf("Written = %v, want ctrl 0 and velset 1,0", written.Written)
+	}
+	set := read(StateDef{Number: 20, Type: StateTypeStanding, Anim: 200})
+	if set.Written["anim"] != "200" || len(set.Written) != 1 {
+		t.Errorf("a typed value is written: Written = %v", set.Written)
 	}
 }
 

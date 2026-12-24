@@ -181,17 +181,8 @@ func (ix *textIndex) firstSection(kinds ...sectionKind) int {
 }
 
 type editPlan struct {
-	ix   *textIndex
-	del  []bool
-	repl map[int]string
-	ins  map[int][]string
-}
-
-func (p *editPlan) insert(at int, text string) { p.ins[at] = append(p.ins[at], text) }
-func (p *editPlan) remove(from, to int) {
-	for i := from; i < to; i++ {
-		p.del[i] = true
-	}
+	ix *textIndex
+	*lineedit.Plan
 }
 
 // insertSection inserts a whole section (text ends with its last line's
@@ -204,34 +195,12 @@ func (p *editPlan) insertSection(at int, text string) {
 	if at < len(p.ix.lines) && stripComment(p.ix.lines[at]) != "" {
 		text += "\n"
 	}
-	p.insert(at, p.gen(text))
+	p.Insert(at, p.Gen(text))
 }
-func (p *editPlan) gen(text string) string { return strings.ReplaceAll(text, "\n", p.ix.eol) }
 
-// patchLine replaces the value of the "key = value" line raw with val,
-// keeping indentation, key spelling, spacing, quotes, the trailing comment
-// and the line terminator. shortcut: same logic as cns's unexported
-// patchLine, duplicated to avoid widening cns's API; merge if cns exports it.
+// patchLine replaces the value of the "key = value" line raw with val, keeping the rest of the line.
 func patchLine(raw, val string) string {
-	content := strings.TrimRight(raw, "\r\n")
-	term := raw[len(content):]
-	eq := strings.IndexByte(content, '=')
-	end := len(content)
-	if semi := strings.IndexByte(content, ';'); semi >= 0 {
-		end = semi
-	}
-	vs := eq + 1
-	for vs < end && (content[vs] == ' ' || content[vs] == '\t') {
-		vs++
-	}
-	ve := end
-	for ve > vs && (content[ve-1] == ' ' || content[ve-1] == '\t') {
-		ve--
-	}
-	if old := content[vs:ve]; len(old) >= 2 && old[0] == '"' && old[len(old)-1] == '"' {
-		val = `"` + val + `"`
-	}
-	return content[:vs] + val + content[ve:] + term
+	return lineedit.PatchLine(raw, val, func(left string) int { return strings.IndexByte(left, '=') })
 }
 
 // setKey patches the line Parse retains for the key, its first one (a
@@ -242,13 +211,13 @@ func (p *editPlan) setKey(s section, val, name string) bool {
 		return false
 	}
 	line := lines[0]
-	p.repl[line] = patchLine(p.ix.lines[line], val)
+	p.Repl[line] = patchLine(p.ix.lines[line], val)
 	return true
 }
 
 func (p *editPlan) deleteKey(s section, name string) {
 	for _, l := range s.keys[name] {
-		p.del[l] = true
+		p.Del[l] = true
 	}
 }
 
@@ -276,7 +245,7 @@ func (p *editPlan) editRemap(base, edited map[string]string) {
 	}
 	if found {
 		for _, k := range added {
-			p.insert(remap.lastKV+1, p.gen(k+" = "+edited[k]+"\n"))
+			p.Insert(remap.lastKV+1, p.Gen(k+" = "+edited[k]+"\n"))
 		}
 		return
 	}
@@ -309,7 +278,7 @@ func (p *editPlan) editDefaults(base, edited CommandDefaults) error {
 			continue
 		}
 		if !p.setKey(defaults, fmt.Sprint(f.val), f.name) {
-			p.insert(defaults.lastKV+1, p.gen(fmt.Sprintf("%s = %d\n", f.name, f.val)))
+			p.Insert(defaults.lastKV+1, p.Gen(fmt.Sprintf("%s = %d\n", f.name, f.val)))
 		}
 	}
 	return nil
@@ -318,12 +287,12 @@ func (p *editPlan) editDefaults(base, edited CommandDefaults) error {
 func (p *editPlan) editCommand(s section, b, e Command) {
 	if v := e.Name; b.Name != v {
 		if !p.setKey(s, v, "name") {
-			p.insert(s.lastKV+1, p.gen("name = "+quoteName(v)+"\n"))
+			p.Insert(s.lastKV+1, p.Gen("name = "+quoteName(v)+"\n"))
 		}
 	}
 	if b.Input != e.Input {
 		if !p.setKey(s, e.Input, "command") {
-			p.insert(s.lastKV+1, p.gen("command = "+e.Input+"\n"))
+			p.Insert(s.lastKV+1, p.Gen("command = "+e.Input+"\n"))
 		}
 	}
 	numeric := []struct {
@@ -339,7 +308,7 @@ func (p *editPlan) editCommand(s section, b, e Command) {
 		case f.val == 0:
 			p.deleteKey(s, f.name)
 		case !p.setKey(s, fmt.Sprint(f.val), f.name):
-			p.insert(s.lastKV+1, p.gen(fmt.Sprintf("%s = %d\n", f.name, f.val)))
+			p.Insert(s.lastKV+1, p.Gen(fmt.Sprintf("%s = %d\n", f.name, f.val)))
 		}
 	}
 }
@@ -358,7 +327,7 @@ func (p *editPlan) editCommands(base, edited []Command) error {
 	for _, pr := range lineedit.Align(len(base), len(edited), func(i, j int) bool { return base[i] == edited[j] }) {
 		switch {
 		case pr.J < 0:
-			p.remove(secs[pr.I].trivia, secs[pr.I].end)
+			p.Remove(secs[pr.I].trivia, secs[pr.I].end)
 		case pr.I < 0:
 			text, err := lineedit.Render(func(w io.Writer) error { return writeCommandSection(w, edited[pr.J]) })
 			if err != nil {
@@ -366,7 +335,7 @@ func (p *editPlan) editCommands(base, edited []Command) error {
 			}
 			switch {
 			case lastSrc >= 0:
-				p.insert(secs[lastSrc].end, p.gen("\n"+text))
+				p.Insert(secs[lastSrc].end, p.Gen("\n"+text))
 			case len(secs) > 0:
 				p.insertSection(secs[0].trivia, text)
 			default:
@@ -380,30 +349,7 @@ func (p *editPlan) editCommands(base, edited []Command) error {
 	return nil
 }
 
-func (ix *textIndex) apply(p *editPlan) []byte {
-	var out bytes.Buffer
-	put := func(s string) {
-		if out.Len() > 0 && out.Bytes()[out.Len()-1] != '\n' {
-			out.WriteString(ix.eol)
-		}
-		out.WriteString(s)
-	}
-	for i := 0; i <= len(ix.lines); i++ {
-		for _, t := range p.ins[i] {
-			put(t)
-		}
-		switch {
-		case i == len(ix.lines) || p.del[i]:
-		default:
-			if r, ok := p.repl[i]; ok {
-				put(r)
-			} else {
-				put(ix.lines[i])
-			}
-		}
-	}
-	return out.Bytes()
-}
+func (ix *textIndex) apply(p *editPlan) []byte { return p.Apply() }
 
 // editStates applies states to source through cns.EditSource, handling the
 // implicit [Statedef -1] header.
@@ -479,7 +425,7 @@ func (d *Document) SerializeEdited(w io.Writer, file CommandFile) error {
 		return err
 	}
 	ix := indexText(text)
-	p := &editPlan{ix: ix, del: make([]bool, len(ix.lines)), repl: map[int]string{}, ins: map[int][]string{}}
+	p := &editPlan{ix: ix, Plan: lineedit.NewPlan(ix.lines, ix.eol)}
 	if !maps.Equal(base.Remap, file.Remap) {
 		p.editRemap(base.Remap, file.Remap)
 	}

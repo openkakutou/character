@@ -56,7 +56,7 @@ func writeStatedefHeader(w io.Writer, state StateDef) error {
 		return fmt.Errorf("cns: writing Statedef %d header: %w", state.Number, err)
 	}
 
-	fields := headerFields(state)
+	fields := writtenHeaderFields(state)
 	for _, f := range fields {
 		if _, err := fmt.Fprintf(w, "%s = %s\n", f.key, f.value); err != nil {
 			return fmt.Errorf("cns: writing Statedef %d %s: %w", state.Number, f.key, err)
@@ -191,4 +191,25 @@ func triggerKeys(ctrl Controller) []string {
 		}
 	}
 	return keys
+}
+
+// writtenHeaderFields is the header lines Serialize writes: type, movetype and physics, and each optional
+// field the model says was written, that is an entry of Written (the raw text of a written field, so a
+// written 0 is told from an omitted field), an entry of HeaderExprs, or a typed value other than 0 (a value an
+// editor set). A field that is none of these is left out: Ikemen GO then keeps the fighter's current
+// value, where a written "ctrl = 0" would set it. velset has no typed field and is written from Written.
+func writtenHeaderFields(state StateDef) []headerField {
+	var out []headerField
+	for _, f := range headerFields(state) {
+		_, written := state.Written[f.key]
+		_, expression := state.HeaderExprs[f.key]
+		always := f.key == "type" || f.key == "movetype" || f.key == "physics"
+		if always || written || expression || f.value != "0" {
+			out = append(out, f)
+		}
+	}
+	if velset, ok := state.Written["velset"]; ok {
+		out = append(out, headerField{"velset", velset})
+	}
+	return out
 }
