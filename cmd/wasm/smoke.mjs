@@ -516,6 +516,56 @@ edited3d[0].frames[1].pose.clip = "a;b";
 const save3dInvalid = globalThis.OpenKakutouCharacter.saveAir(model3dAir, JSON.stringify(edited3d));
 assert(save3dInvalid.bytes === null && typeof save3dInvalid.error === "string", "saveAir (3D, invalid clip) returns an error");
 
+// --- saveSff: sprite edits written into a sheet (item 110) ---
+const saveSff = (sheet, edits, buffers) => globalThis.OpenKakutouCharacter.saveSff(sheet, JSON.stringify(edits), buffers);
+const sheetV2 = toUint8Array("cmd/wasm/testdata/v2-basic.sff");
+const sameBytes = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const rgbaOf = (sheet, group, image) => {
+	const r = globalThis.OpenKakutouCharacter.resolveSprites(sheet, [[group, image]], null)[0];
+	return r.error === null ? { w: r.width, h: r.height, px: Array.from(r.pixels) } : { error: r.error };
+};
+
+for (const [label, sheet] of [["v1", sffBytes], ["v2", sheetV2]]) {
+	const unchanged = saveSff(sheet, []);
+	assert(unchanged.error === null && sameBytes(unchanged.bytes, sheet), `saveSff (${label}) with no edit returns the original bytes`);
+
+	const red = [255, 0, 0, 255];
+	const blue = [0, 0, 255, 255];
+	const clear = [0, 0, 0, 0];
+	const added = saveSff(
+		sheet,
+		[{ kind: "add", group: 7, image: 1, width: 3, height: 1, axisX: 5, axisY: 6, colors: "rgba", pixels: 0 }],
+		[new Uint8Array([...red, ...clear, ...blue])],
+	);
+	assert(added.error === null && added.bytes instanceof Uint8Array, `saveSff (${label}) adds a sprite (got: ${added.error})`);
+	const shown = rgbaOf(added.bytes, 7, 1);
+	assert(shown.w === 3 && shown.px.join() === [...red, ...clear, ...blue].join(), `saveSff (${label}): the added sprite shows the pixels sent (got: ${JSON.stringify(shown)})`);
+	assert(JSON.stringify(rgbaOf(added.bytes, 0, 0)) === JSON.stringify(rgbaOf(sheet, 0, 0)), `saveSff (${label}): the other sprite shows what it did`);
+	const withAxis = JSON.parse(globalThis.OpenKakutouCharacter.load(defBytes, airBytes, added.bytes, cnsBytes).character);
+	const addedMeta = withAxis.sprites.flatMap((g) => g.sprites).find((sp) => sp.group === 7 && sp.image === 1);
+	assert(addedMeta?.axisX === 5 && addedMeta?.axisY === 6, `saveSff (${label}): the added sprite keeps the axis sent (got: ${JSON.stringify(addedMeta)})`);
+
+	// sprite (0,0) is drawn with a palette a palette file replaces: it takes a colour of that palette
+	const own = rgbaOf(sheet, 0, 0).px;
+	let first = 0;
+	while (first < own.length && own[first + 3] === 0) first += 4;
+	const ownColour = own.slice(first, first + 4);
+	const replaced = saveSff(sheet, [{ kind: "replace", group: 0, image: 0, width: 1, height: 1, colors: "rgba", pixels: 0 }], [new Uint8Array(ownColour)]);
+	assert(replaced.error === null && rgbaOf(replaced.bytes, 0, 0).px.join() === ownColour.join(), `saveSff (${label}) replaces a sprite (got: ${replaced.error})`);
+	const refused = saveSff(sheet, [{ kind: "replace", group: 0, image: 0, width: 1, height: 1, colors: "rgba", pixels: 0 }], [new Uint8Array([1, 2, 3, 255])]);
+	assert(refused.bytes === null && refused.error.includes("(group 0, image 0)"), `saveSff (${label}) refuses colours that are not the palette's for a sprite a palette file reaches (got: ${refused.error})`);
+
+	const deleted = saveSff(sheet, [{ kind: "delete", group: 0, image: 0 }]);
+	assert(deleted.error === null && rgbaOf(deleted.bytes, 0, 0).error?.includes("sprite not found"), `saveSff (${label}) deletes a sprite (got: ${deleted.error})`);
+
+	const unknown = saveSff(sheet, [{ kind: "delete", group: 9, image: 9 }]);
+	assert(unknown.bytes === null && unknown.error.includes("(group 9, image 9)"), `saveSff (${label}) names the sprite it cannot find (got: ${unknown.error})`);
+	const noBuffer = saveSff(sheet, [{ kind: "add", group: 7, image: 2, width: 1, height: 1, colors: "rgba", pixels: 3 }], []);
+	assert(noBuffer.bytes === null && noBuffer.error.includes("buffer 3"), `saveSff (${label}) refuses a buffer that is not there (got: ${noBuffer.error})`);
+}
+const badSheetArgs = globalThis.OpenKakutouCharacter.saveSff(sffBytes);
+assert(badSheetArgs.bytes === null && typeof badSheetArgs.error === "string", "saveSff with one argument returns an error");
+
 // A panic inside a call comes back as that call's documented result shape,
 // not `undefined`: a `requests` argument without `length` makes resolveSprites
 // panic.

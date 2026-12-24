@@ -134,8 +134,10 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 	// very next frame line, then are consumed. pendingBlocks locates them.
 	var pendingClsn1, pendingClsn2 []ClsnBox
 	var pendingBlocks [2]*blockSpan
+	// pendingShadow are blocks the engine read and then replaced before any frame
+	// (two blocks in a row, or a Default after a block): their text stays in the file.
+	var pendingShadow []*blockSpan
 
-	markers := 0      // Loopstart lines of the current action
 	loopAtLast := 0   // LoopStart in effect when the last frame was read (Ikemen GO's ols)
 	lastBracket := -1 // line of the last bracket line, recognized or not
 
@@ -150,7 +152,8 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 		current.Frames = append(current.Frames, frame)
 		loopAtLast = current.LoopStart
 
-		fs := frameSpan{line: line, start: line, blocks: pendingBlocks, def: [2][]ClsnBox{defaultClsn1, defaultClsn2}}
+		fs := frameSpan{line: line, start: line, blocks: pendingBlocks, shadowed: pendingShadow, def: [2][]ClsnBox{defaultClsn1, defaultClsn2}}
+		pendingShadow = nil
 		for _, b := range pendingBlocks {
 			if b != nil && b.decl < fs.start {
 				fs.start = b.decl
@@ -171,9 +174,6 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 		// effect at the last frame (anim.go:383, 440-442).
 		if current.LoopStart >= len(current.Frames) && current.LoopStart > 0 {
 			current.LoopStart = loopAtLast
-		}
-		if pendingBlocks[0] != nil || pendingBlocks[1] != nil || markers > 1 {
-			span.ambiguous = true
 		}
 	}
 
@@ -209,7 +209,7 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 			defaultClsn1, defaultClsn2 = nil, nil
 			pendingClsn1, pendingClsn2 = nil, nil
 			pendingBlocks = [2]*blockSpan{}
-			markers = 0
+			pendingShadow = nil
 			loopAtLast = 0
 			if !isHeader {
 				// Ikemen GO ends the current action at any line starting
@@ -226,7 +226,7 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 			}
 			animations = append(animations, Animation{Number: number})
 			current = &animations[len(animations)-1]
-			spans = append(spans, actionSpan{header: i, start: trivStart(lines, i, lastBracket+1), loopLine: -1})
+			spans = append(spans, actionSpan{header: i, start: trivStart(lines, i, lastBracket+1)})
 			span = &spans[len(spans)-1]
 			lastBracket = i
 			copying = false
@@ -248,7 +248,7 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 				copyOf[len(animations)-1] = n
 				// The frames come from the target: the block owns no frame
 				// line, and an edit of this action regenerates it.
-				span.frames, span.loopLine, span.ambiguous = nil, -1, true
+				span.frames, span.markers, span.ambiguous = nil, nil, true
 			}
 			continue
 		}
@@ -257,8 +257,7 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 		// "Loopstart:" is one too.
 		if len(line) >= 9 && strings.EqualFold(line[:9], "loopstart") {
 			current.LoopStart = len(current.Frames)
-			markers++
-			span.loopLine, span.loopPos = i, current.LoopStart
+			span.markers = append(span.markers, i)
 			continue
 		}
 
@@ -295,7 +294,7 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 				// block replaces it for that frame. The block's text then
 				// owns no frame, so an edit regenerates the action.
 				if pendingBlocks[idx] != nil {
-					span.ambiguous = true
+					pendingShadow = append(pendingShadow, pendingBlocks[idx])
 					pendingBlocks[idx] = nil
 				}
 				if idx == 0 {
@@ -305,7 +304,7 @@ func parseSource(source []byte) ([]Animation, []actionSpan, error) {
 				}
 			} else {
 				if pendingBlocks[idx] != nil {
-					span.ambiguous = true
+					pendingShadow = append(pendingShadow, pendingBlocks[idx])
 				}
 				pendingBlocks[idx] = &blockSpan{decl: decl, count: i - decl, lines: boxLines}
 			}

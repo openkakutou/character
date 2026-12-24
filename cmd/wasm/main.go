@@ -41,6 +41,7 @@ func main() {
 		"saveCns":        js.FuncOf(saveCns),
 		"saveCmd":        js.FuncOf(saveCmd),
 		"saveZss":        js.FuncOf(saveZss),
+		"saveSff":        js.FuncOf(saveSff),
 	}))
 
 	// Registering js.FuncOf callbacks does not keep the Go runtime alive on
@@ -498,6 +499,105 @@ func saveZss(this js.Value, args []js.Value) any {
 		}
 		return saveResult(out, nil)
 	})
+}
+
+// spriteEditJSON is one entry of saveSff's edits array. pixels and palette
+// are positions in the buffers array; the pixels themselves never go through JSON.
+type spriteEditJSON struct {
+	Kind    string `json:"kind"`
+	Group   int    `json:"group"`
+	Image   int    `json:"image"`
+	Width   int    `json:"width"`
+	Height  int    `json:"height"`
+	AxisX   *int   `json:"axisX"`
+	AxisY   *int   `json:"axisY"`
+	Colors  string `json:"colors"`
+	Pixels  *int   `json:"pixels"`
+	Palette *int   `json:"palette"`
+}
+
+// saveSff is OpenKakutouCharacter.saveSff(originalSffBytes, editsJSON,
+// buffers) as seen from JS: originalSffBytes is a Uint8Array holding the
+// sprite sheet (v1 or v2) as it was loaded, editsJSON is a JSON string holding
+// an array of edits applied in order, buffers is an array of Uint8Array that
+// the edits point into (it may be omitted when no edit carries pixels).
+// An edit is { kind: "add"|"replace"|"delete", group, image, width, height,
+// axisX?, axisY?, colors: "rgba"|"indexed", pixels: n, palette?: n } where
+// pixels and palette are positions in buffers: "rgba" is width*height*4
+// straight-alpha bytes, "indexed" is width*height palette indices with a palette
+// of 4-byte RGBA entries. A delete needs only kind, group and image. Same
+// { bytes, error } contract and never-throws guarantee as saveDef; with an empty
+// edits array bytes holds the original sheet — see character.SerializeSff and
+// .vibe/decisions/040-a-sheet-is-written-again-from-its-edits.md.
+func saveSff(this js.Value, args []js.Value) any {
+	return guard.Recover("saveSff", func(err error) any { return saveResult(nil, err) }, func() any {
+		if len(args) < 2 || len(args) > 3 {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveSff: expected 2 or 3 arguments (originalSffBytes, editsJSON[, buffers]), got %d", len(args)))
+		}
+
+		var entries []spriteEditJSON
+		if err := json.Unmarshal([]byte(args[1].String()), &entries); err != nil {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveSff: editsJSON: %w", err))
+		}
+
+		var buffers js.Value
+		if len(args) == 3 && !args[2].IsNull() && !args[2].IsUndefined() {
+			buffers = args[2]
+		}
+		edits := make([]character.SpriteEdit, len(entries))
+		for i, entry := range entries {
+			edit, err := spriteEditFromJS(entry, buffers)
+			if err != nil {
+				return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveSff: edit %d: %w", i, err))
+			}
+			edits[i] = edit
+		}
+
+		original, err := bytesFromJS(args[0])
+		if err != nil {
+			return saveResult(nil, fmt.Errorf("OpenKakutouCharacter.saveSff: originalSffBytes: %w", err))
+		}
+
+		out, err := character.SerializeSff(original, edits)
+		if err != nil {
+			return saveResult(nil, err)
+		}
+		return saveResult(out, nil)
+	})
+}
+
+// spriteEditFromJS builds one edit, reading its pixel and palette buffers.
+func spriteEditFromJS(entry spriteEditJSON, buffers js.Value) (character.SpriteEdit, error) {
+	edit := character.SpriteEdit{
+		Kind: entry.Kind, Group: entry.Group, Image: entry.Image, Width: entry.Width, Height: entry.Height,
+		AxisX: entry.AxisX, AxisY: entry.AxisY, Colors: entry.Colors,
+	}
+	if entry.Pixels != nil {
+		pixels, err := bufferFromJS(buffers, *entry.Pixels)
+		if err != nil {
+			return edit, fmt.Errorf("pixels: %w", err)
+		}
+		edit.Pixels = pixels
+	}
+	if entry.Palette != nil {
+		palette, err := bufferFromJS(buffers, *entry.Palette)
+		if err != nil {
+			return edit, fmt.Errorf("palette: %w", err)
+		}
+		edit.Palette = palette
+	}
+	return edit, nil
+}
+
+// bufferFromJS copies buffers[index] to Go.
+func bufferFromJS(buffers js.Value, index int) ([]byte, error) {
+	if buffers.IsUndefined() || buffers.IsNull() {
+		return nil, fmt.Errorf("buffer %d is named but no buffers array was given", index)
+	}
+	if index < 0 || index >= buffers.Length() {
+		return nil, fmt.Errorf("buffer %d is outside the %d buffers given", index, buffers.Length())
+	}
+	return bytesFromJS(buffers.Index(index))
 }
 
 // saveResult builds every save* function's shared { bytes, error } JS

@@ -223,3 +223,12 @@ func TestSerializeEdited_TwoFilesSections_NoChangeIsByteExact(t *testing.T) {
 	src := "[Info]\nname = A\n[Files]\nst = a.cns\n[Info]\nname = B\n[Files]\nst1 = b.cns\npal1 = p.act\n"
 	assertEdited(t, src, src, func(*CharacterInfo) {})
 }
+
+func TestSerializeEdited_VersionKeys_AreAddedChangedAndRemovedUnquoted(t *testing.T) {
+	src := "[Info]\nname = \"N\"\nmugenversion = 1.0 ; engine\n; tail\n[Files]\n"
+	assertEdited(t, src, "[Info]\nname = \"N\"\nmugenversion = 1.1 ; engine\nikemenversion = 0.98\n; tail\n[Files]\n", func(i *CharacterInfo) {
+		i.MugenVersion = "1.1"
+		i.IkemenVersion = "0.98"
+	})
+	assertEdited(t, src, "[Info]\nname = \"N\"\n; tail\n[Files]\n", func(i *CharacterInfo) { i.MugenVersion = "" })
+}

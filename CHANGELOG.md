@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `SerializeSff` and the WASM call `saveSff` write a sprite sheet (v1 or v2) with sprites added, replaced and deleted: the original bytes are sent once, the edits are a list whose pixels travel in typed arrays. A sprite no edit names keeps its picture, axis and palette, and the palette files that recolour it, as Ikemen GO reads the sheet (not as the sff library does, which differs for links and for the palette marker), including one that linked to, copied or shared the palette of a replaced or deleted sprite; a sprite key held twice is deleted twice. A sprite a palette file reaches takes only colours of that palette (a replace of it, or an add or replace of (0,0) or (9000,0), with others is refused), a new v2 palette bank is made outside group 1, and a bank of group 1 other than (1,1) is never the target of an image. An image that does not fit the sheet (more than 255 colours in a v1 sheet, true colour in a sheet of version 2.00, a size or a number over what the format holds) is refused with the sprite named.
+
+### Changed
+- A `.zss` save takes back the Shift-JIS bytes of the lines that were not edited and reads the saved text again, as the other formats do (7 files in the collection). A comment above a block header is part of the block before it when read: removing that block no longer fails the read-back.
+- A `.def` save writes `mugenversion` and `ikemenversion` (added, changed or removed in place, unquoted); they were refused by the read-back.
+- A value that keeps Shift-JIS bytes of the file and has text typed into it is refused, naming the field: Ikemen GO decodes such a value as Shift-JIS as a whole and the typed text would be garbled. A value typed again whole, or an ASCII change, is saved as before.
+
+### Fixed
+- An `.air` action is patched, not written again, when it has several `Loopstart` markers, stacked `Clsn` blocks or a block after its last frame, and when `LoopStart` moves together with frames added or deleted: its comments, Interpolate lines and Clsn defaults stay. Deleting a frame also takes the blocks right above it that Ikemen GO read and replaced (they would have drawn for the next frame).
+
 ## [0.36.1] - 2026-12-24
 
 ### Fixed

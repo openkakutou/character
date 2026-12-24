@@ -377,7 +377,7 @@ func (p *editPlan) editDefaults(base, edited CommandDefaults) error {
 func (p *editPlan) editCommand(s section, b, e Command) {
 	if v := e.Name; b.Name != v {
 		if !p.setKey(s, v, "name") {
-			p.insert(s.lastKV+1, p.gen(fmt.Sprintf("name = %q\n", v)))
+			p.insert(s.lastKV+1, p.gen("name = "+quoteName(v)+"\n"))
 		}
 	}
 	if b.Input != e.Input {

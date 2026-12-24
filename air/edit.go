@@ -25,7 +25,10 @@ type frameSpan struct {
 	line   int           // the frame line
 	start  int           // first line of the frame: its explicit Clsn blocks, else the frame line
 	blocks [2]*blockSpan // explicit Clsn1/Clsn2 blocks right above the frame, if any
-	def    [2][]ClsnBox  // Clsn1Default/Clsn2Default boxes in effect at the frame
+	// shadowed are blocks above the frame that Ikemen GO reads and then replaces with another block or a Default
+	// before the frame: they draw nothing, and would draw for the next frame if only the frame went.
+	shadowed []*blockSpan
+	def      [2][]ClsnBox // Clsn1Default/Clsn2Default boxes in effect at the frame
 }
 
 // actionSpan records where one recognized "[Begin Action N]" block sits in
@@ -38,9 +41,8 @@ type actionSpan struct {
 	end    int // exclusive: the line after the last non-trivia line of the block
 
 	frames    []frameSpan
-	loopLine  int  // line of the Loopstart marker, -1 when none
-	loopPos   int  // number of frames before the marker
-	ambiguous bool // several markers or stacked/dangling explicit blocks: only regeneration is safe
+	markers   []int // lines of the Loopstart markers, in file order
+	ambiguous bool  // a Copy Action block or an action that takes the frames of the next: only regeneration is safe
 }
 
 // splitLines splits source into lines that keep their line ending.
@@ -143,14 +145,19 @@ type textEdit struct {
 //     explicit blocks, never shared Default lines. An inserted frame goes
 //     right after its predecessor frame's line (or before the first frame),
 //     with explicit blocks only where its boxes differ from the Default in
-//     effect. A LoopStart change moves only the Loopstart marker line; a
-//     marker after the last frame is never written (as in Serialize).
+//     effect. A LoopStart change, with or without frames inserted or deleted,
+//     takes out the marker that read the old one and the markers that would read
+//     after the new one, and puts one marker above the frame that starts the loop
+//     when none does already; markers that read before it stay, and a marker
+//     after the last frame reads nothing (Serialize never writes one). A deleted frame also
+//     takes the blocks right above it that Ikemen GO read and replaced with another
+//     block or a Default, which would otherwise draw for the next frame.
 //     Interpolate lines and comments stay where they are.
 //   - The whole action is regenerated with Serialize's text (keeping its
-//     leading comments) when the patch is ambiguous: the Loopstart marker must move while
-//     the frame count also changes, or the action has several markers or
-//     stacked/dangling explicit blocks. Interpolate lines and Clsn defaults
-//     inside it are then not carried over.
+//     leading comments) only for a Copy Action block, an action that takes the
+//     frames of the next one, and a frame inserted before the first when a
+//     Clsn default sits between. Interpolate lines and Clsn defaults inside it
+//     are then not carried over.
 //   - A frame that reads a Clsn1Default/Clsn2Default and whose boxes change
 //     gets an explicit "ClsnN:" block of its own just above its line; the
 //     other frames keep reading the Default.
@@ -481,48 +488,28 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 		al = align(len(old.Frames), len(nu.Frames), func(i, j int) bool { return frameEqual(old.Frames[i], nu.Frames[j]) })
 	}
 
-	// The Loopstart marker stays put only if the frame it precedes keeps
-	// that position; otherwise it moves, which is only well defined when
-	// the frame count is unchanged.
-	newIdx := map[int]int{}
-	for _, p := range al.pairs {
-		newIdx[p[0]] = p[1]
+	// Where each run of inserted frames goes: right after its predecessor's line.
+	type insertion struct {
+		at  int
+		def [2][]ClsnBox
 	}
-	markerStays := nu.LoopStart == 0
-	if sp.loopLine >= 0 {
-		if sp.loopPos == len(old.Frames) {
-			// A marker after the last frame reads as the loop start in
-			// effect at that frame (old.LoopStart): it stays while that holds.
-			markerStays = nu.LoopStart == old.LoopStart
-		} else {
-			j, ok := newIdx[sp.loopPos]
-			markerStays = ok && nu.LoopStart == j
-		}
-	}
-	if !markerStays {
-		if len(old.Frames) != len(nu.Frames) || nu.LoopStart >= len(nu.Frames) {
-			return nil, false, nil
-		}
-		if sp.loopLine >= 0 {
-			edits = append(edits, textEdit{v.off(sp.loopLine), v.off(sp.loopLine + 1), ""})
-		}
-		if nu.LoopStart > 0 {
-			at := v.off(sp.frames[nu.LoopStart].start)
-			edits = append(edits, textEdit{at, at, v.lead(at) + "Loopstart" + v.eol})
-		}
-	}
-
-	// Inserted frames first, so they precede edits at the same offset.
-	for pred, idxs := range al.inserted {
-		var at int
-		var def [2][]ClsnBox
+	points := map[int]insertion{}
+	for pred := range al.inserted {
+		var point insertion
 		switch {
 		case pred >= 0:
-			at, def = v.off(sp.frames[pred].line+1), sp.frames[pred].def
+			point = insertion{v.off(sp.frames[pred].line + 1), sp.frames[pred].def}
 		case len(sp.frames) > 0:
 			first := sp.frames[0].start
-			if sp.loopLine >= 0 && sp.loopPos == 0 && sp.loopLine < first {
-				first = sp.loopLine // stay above the marker that precedes the old first frame
+			// A marker above the first frame reads the inserted frames above it too: they go above
+			// it when the loop starts at the old first frame, below it otherwise.
+			if nu.LoopStart == len(al.inserted[-1]) && nu.LoopStart > 0 {
+				for _, line := range sp.markers {
+					if line < first {
+						first = line
+						break
+					}
+				}
 			}
 			// shortcut: a Clsn*Default between the insertion line and frame 0
 			// would not apply to a frame placed above it, so regenerate; upgrade
@@ -530,13 +517,28 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 			if v.defaultBetween(first-1, sp.frames[0].line) {
 				return nil, false, nil
 			}
-			at, def = v.off(first), sp.frames[0].def
+			point = insertion{v.off(first), sp.frames[0].def}
 		default:
-			at = v.off(sp.header + 1)
+			point = insertion{v.off(sp.header + 1), [2][]ClsnBox{}}
 		}
+		points[pred] = point
+	}
+
+	markerEdits, markerAt, ok := v.markerEdits(sp, nu, al, func(pred int) int { return points[pred].at })
+	if !ok {
+		return nil, false, nil
+	}
+	edits = append(edits, markerEdits...)
+
+	// Inserted frames first, so they precede edits at the same offset.
+	for pred, idxs := range al.inserted {
+		at, def := points[pred].at, points[pred].def
 		text := v.lead(at)
 		for _, e := range idxs {
 			f := nu.Frames[e]
+			if markerAt == e && markerAt >= 0 {
+				text += "Loopstart" + v.eol
+			}
 			for t, name := range [2]string{"Clsn1", "Clsn2"} {
 				if !slices.Equal(frameBoxes(f, t), def[t]) {
 					text += v.blockText(name, frameBoxes(f, t), def[t])
@@ -558,6 +560,9 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 			if blk != nil {
 				edits = append(edits, textEdit{v.off(blk.decl), v.off(blk.decl + blk.count + 1), ""})
 			}
+		}
+		for _, blk := range fs.shadowed {
+			edits = append(edits, textEdit{v.off(blk.decl), v.off(blk.decl + blk.count + 1), ""})
 		}
 	}
 
@@ -616,6 +621,75 @@ func (v *editEnv) patchAction(sp actionSpan, old, nu Animation) ([]textEdit, boo
 		}
 	}
 	return edits, true, nil
+}
+
+// markerEdits makes the Loopstart markers of an action read as nu.LoopStart once the frames
+// are inserted and deleted. A marker sets the loop start to the number of frames
+// read before it, and the last one before the last frame wins, so: it counts the frames
+// that come before each marker in the text as it will be, takes out the markers
+// after the one wanted (all the ones that read a frame but the first, for no loop
+// start) and, when none is on the wanted frame, puts a marker above that frame.
+// markerAt is the index in nu.Frames of an inserted frame the marker goes above
+// (-1 when it goes above a frame that is in the file or is not needed); ok is false
+// when it cannot be written (a loop start past the frames is written as none).
+func (v *editEnv) markerEdits(sp actionSpan, nu Animation, al alignment, insertAt func(pred int) int) (edits []textEdit, markerAt int, ok bool) {
+	markerAt = -1
+	frames := len(nu.Frames)
+	if frames == 0 {
+		return nil, -1, true
+	}
+	want := nu.LoopStart
+	if want >= frames {
+		want = 0
+	}
+	// positions: for each marker, the number of frames before it
+	positions := make([]int, len(sp.markers))
+	for m, line := range sp.markers {
+		for _, p := range al.pairs {
+			if sp.frames[p[0]].line < line {
+				positions[m]++
+			}
+		}
+		for pred, idxs := range al.inserted {
+			if insertAt(pred) <= v.off(line) {
+				positions[m] += len(idxs)
+			}
+		}
+	}
+	effective := 0
+	for _, position := range positions {
+		if position <= frames-1 {
+			effective = position
+		}
+	}
+	if effective == want {
+		return nil, -1, true
+	}
+	moved := -1 // the marker that read the old loop start
+	for m, position := range positions {
+		if position <= frames-1 {
+			moved = m
+		}
+	}
+	present := false
+	for m, position := range positions {
+		switch {
+		case m == moved && position != want, position > want && position <= frames-1:
+			edits = append(edits, textEdit{v.off(sp.markers[m]), v.off(sp.markers[m] + 1), ""})
+		case position == want:
+			present = true
+		}
+	}
+	if want == 0 || present {
+		return edits, -1, true
+	}
+	for _, p := range al.pairs {
+		if p[1] == want {
+			at := v.off(sp.frames[p[0]].start)
+			return append(edits, textEdit{at, at, v.lead(at) + "Loopstart" + v.eol}), -1, true
+		}
+	}
+	return edits, want, true
 }
 
 func (d *Document) applyEdits(base, edited []Animation) ([]byte, error) {

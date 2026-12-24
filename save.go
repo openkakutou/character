@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/openkakutou/character/air"
 	"github.com/openkakutou/character/cmd"
@@ -42,7 +43,9 @@ func SerializeDef(original []byte, info def.CharacterInfo) ([]byte, error) {
 
 		baseline := doc.Info
 		normalizeCharacterInfoForJSON(&baseline)
-		restoreLostBytes(reflect.ValueOf(baseline), reflect.ValueOf(&edited).Elem())
+		if err := restoreLostBytes(reflect.ValueOf(baseline), reflect.ValueOf(&edited).Elem()); err != nil {
+			return nil, err
+		}
 
 		if reflect.DeepEqual(baseline, edited) {
 			var buf bytes.Buffer
@@ -92,7 +95,9 @@ func SerializeAir(original []byte, animations []air.Animation) ([]byte, error) {
 		}
 
 		baseline := normalizeAnimationsForJSON(doc.Animations)
-		restoreLostBytes(reflect.ValueOf(baseline), reflect.ValueOf(&edited).Elem())
+		if err := restoreLostBytes(reflect.ValueOf(baseline), reflect.ValueOf(&edited).Elem()); err != nil {
+			return nil, err
+		}
 
 		if reflect.DeepEqual(baseline, edited) {
 			var buf bytes.Buffer
@@ -157,7 +162,9 @@ func SerializeCns(original []byte, states []cns.StateDef) ([]byte, error) {
 		}
 
 		baseline := normalizeStateDefsForJSON(doc.StateDefs)
-		restoreLostBytes(reflect.ValueOf(baseline), reflect.ValueOf(&edited).Elem())
+		if err := restoreLostBytes(reflect.ValueOf(baseline), reflect.ValueOf(&edited).Elem()); err != nil {
+			return nil, err
+		}
 
 		if reflect.DeepEqual(baseline, edited) {
 			var buf bytes.Buffer
@@ -222,7 +229,9 @@ func SerializeCmd(original []byte, file cmd.CommandFile) ([]byte, error) {
 		}
 
 		baseline := normalizeCommandFileForJSON(doc.File)
-		restoreLostBytes(reflect.ValueOf(baseline), reflect.ValueOf(&edited).Elem())
+		if err := restoreLostBytes(reflect.ValueOf(baseline), reflect.ValueOf(&edited).Elem()); err != nil {
+			return nil, err
+		}
 
 		if reflect.DeepEqual(baseline, edited) {
 			var buf bytes.Buffer
@@ -287,6 +296,9 @@ func SerializeZss(original []byte, script zss.Script) ([]byte, error) {
 		}
 
 		baseline := normalizeScriptForJSON(doc.Script)
+		if err := restoreLostBytes(reflect.ValueOf(baseline), reflect.ValueOf(&edited).Elem()); err != nil {
+			return nil, err
+		}
 
 		if reflect.DeepEqual(baseline, edited) {
 			var buf bytes.Buffer
@@ -300,12 +312,20 @@ func SerializeZss(original []byte, script zss.Script) ([]byte, error) {
 		if err := doc.SerializeEdited(&buf, edited); err != nil {
 			return nil, fmt.Errorf("character: applying edits to original state script file: %w", err)
 		}
+		err = checkReadBack("state script file", buf.Bytes(), readZss, withoutTrailingTrivia(edited))
+		if err != nil {
+			return nil, err
+		}
 		return buf.Bytes(), nil
 	}
 
 	var buf bytes.Buffer
 	if err := zss.Serialize(&buf, edited); err != nil {
 		return nil, fmt.Errorf("character: serializing new state script file: %w", err)
+	}
+	err := checkReadBack("state script file", buf.Bytes(), readZss, withoutTrailingTrivia(edited))
+	if err != nil {
+		return nil, err
 	}
 	return buf.Bytes(), nil
 }
@@ -377,4 +397,40 @@ func readCmd(saved []byte) (cmd.CommandFile, error) {
 		return cmd.CommandFile{}, err
 	}
 	return doc.File, nil
+}
+
+func readZss(saved []byte) (zss.Script, error) {
+	doc, err := zss.ParseDocument(bytes.NewReader(saved))
+	if err != nil {
+		return zss.Script{}, err
+	}
+	return withoutTrailingTrivia(doc.Script), nil
+}
+
+// withoutTrailingTrivia is script with the blank and "#" lines that end its
+// preamble and each body taken off. A comment above a header reads as the end of
+// the body (or preamble) before it, so it moves to another body when the block
+// before it goes away, with the text still right: the read-back does not look at
+// those lines.
+func withoutTrailingTrivia(script zss.Script) zss.Script {
+	script.Preamble = trimTrailingTrivia(script.Preamble)
+	blocks := make([]zss.Block, len(script.Blocks))
+	copy(blocks, script.Blocks)
+	for i := range blocks {
+		blocks[i].Body = trimTrailingTrivia(blocks[i].Body)
+	}
+	script.Blocks = blocks
+	return script
+}
+
+func trimTrailingTrivia(text string) string {
+	lines := strings.Split(text, "\n")
+	for len(lines) > 0 {
+		last := strings.TrimSpace(lines[len(lines)-1])
+		if last != "" && !strings.HasPrefix(last, "#") {
+			break
+		}
+		lines = lines[:len(lines)-1]
+	}
+	return strings.Join(lines, "\n")
 }

@@ -253,6 +253,45 @@ See [docs/api.md](api.md#saving-edited-characters) for the underlying
 (how an edited model is applied to the original) for why the save path is
 shaped this way.
 
+### Saving a sprite sheet
+
+`saveSff` writes a `.sff` sheet (v1 or v2, found from its header) with the
+sprite edits of a session applied to it:
+
+```js
+globalThis.OpenKakutouCharacter.saveSff(originalSffBytes, editsJSON, buffers)
+```
+
+- `originalSffBytes` is the sheet as loaded. It is sent once, whatever the
+  number of edits.
+- `editsJSON` is a JSON string of an array of edits, applied in order:
+  `{ kind, group, image, width, height, axisX?, axisY?, colors, pixels, palette? }`.
+  `kind` is `"add"`, `"replace"` or `"delete"` (a delete needs only `kind`,
+  `group` and `image`). `pixels` and `palette` are positions in `buffers`: the
+  pixels never go through JSON.
+- `buffers` is an array of `Uint8Array`, one per image (and one per palette).
+  With `colors: "rgba"` a buffer holds `width * height * 4` bytes of
+  straight-alpha RGBA, as `getImageData` gives them; with `colors: "indexed"`
+  it holds `width * height` palette indices and `palette` points to the
+  palette, 4 bytes (RGBA) per colour, 1 to 256 colours.
+- Return value: `{ bytes, error }` as the other `save*` calls. With an empty
+  array of edits `bytes` holds the original sheet.
+- An `add` fails when the key is in the sheet, a `replace` or `delete` fails
+  when it is not; send `add` for a key the original sheet does not hold.
+  A sprite added then replaced, or deleted then added again, in one list is
+  valid. A sprite no edit names shows the same picture, axis and palette in
+  the new sheet, as Ikemen GO reads it, including one that linked to, copied or shared the palette of
+  a sprite that was replaced or deleted. An added sprite goes at the end of
+  the sheet (a v1 sprite drawn with the character's palette goes after the last sprite a palette file reaches, so that it follows the colour a player chooses); a replaced one keeps its axis without `axisX`/`axisY` and its place, except in a v1 sheet when its image has colours the sheet's palette does not (it then goes to the end of the table, so the sprites after it keep sharing the palette they share).
+- An indexed image is read through its palette (an opaque index 0 stays opaque). A sprite a palette (`.act`) file reaches (in a v1 sheet: the sprites that share the character's palette, and the palettes of (0,0) and (9000,0); in a v2 sheet: a bank of group 1) can only take colours of that palette: a replace or an add of (0,0) or (9000,0) with other colours is refused. A refusal names the sprite (`sprite (group 3, image 1): ...`): more than 255
+  colours in a v1 sheet, partial transparency or more than 255 colours in a
+  sheet of version 2.00 (which has no true colour), a size over 4096 x 4096
+  pixels, a group, an image or a size over 65535, an axis that does not fit 16
+  bits, a sheet over 4 GiB.
+
+See [`.vibe/decisions/040-a-sheet-is-written-again-from-its-edits.md`](../.vibe/decisions/040-a-sheet-is-written-again-from-its-edits.md)
+for how an image becomes a v1 or v2 sprite and why the call has this shape.
+
 ### Example
 
 ```js

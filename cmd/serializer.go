@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/openkakutou/character/cns"
 )
@@ -91,7 +92,7 @@ func writeCommandSection(w io.Writer, c Command) error {
 	if _, err := fmt.Fprintln(w, "[Command]"); err != nil {
 		return fmt.Errorf("cmd: writing [Command] header: %w", err)
 	}
-	if _, err := fmt.Fprintf(w, "name = %q\n", c.Name); err != nil {
+	if _, err := fmt.Fprintf(w, "name = %s\n", quoteName(c.Name)); err != nil {
 		return fmt.Errorf("cmd: writing Command %q name: %w", c.Name, err)
 	}
 	if _, err := fmt.Fprintf(w, "command = %s\n", c.Input); err != nil {
@@ -111,4 +112,15 @@ func writeCommandSection(w io.Writer, c Command) error {
 		return fmt.Errorf("cmd: writing Command %q separator: %w", c.Name, err)
 	}
 	return nil
+}
+
+// quoteName writes a name between quotes. %q would write a character it does not
+// print (the bytes of a name that is not valid UTF-8, a combining mark) as an escape,
+// and the reader takes the escape as text; a name with no quote or line break
+// is written as it is.
+func quoteName(name string) string {
+	if strings.ContainsAny(name, "\"\r\n") {
+		return fmt.Sprintf("%q", name)
+	}
+	return `"` + name + `"`
 }

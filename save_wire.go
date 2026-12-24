@@ -1,6 +1,7 @@
 package character
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"unicode/utf8"
@@ -107,22 +108,48 @@ func equalLossy(baseline, edited reflect.Value) bool {
 }
 
 // restoreLostBytes puts back, in edited, the strings of baseline that edited
-// holds in their lossy form. edited must be addressable (a pointer's Elem).
-func restoreLostBytes(baseline, edited reflect.Value) {
+// holds in their lossy form. edited must be addressable (a pointer's Elem). It
+// fails, naming the field, for a string that keeps Shift-JIS bytes of the original
+// and has text typed into it (see restoreLostBytesInString).
+func restoreLostBytes(baseline, edited reflect.Value) error {
+	r := &bytesRestorer{}
+	r.restore(baseline, edited, "")
+	if r.problem != "" {
+		return fmt.Errorf("character: %s", r.problem)
+	}
+	return nil
+}
+
+// bytesRestorer walks the two models; problem is the first value it cannot save.
+type bytesRestorer struct {
+	problem string
+}
+
+func (r *bytesRestorer) restore(baseline, edited reflect.Value, path string) {
 	if !hasInvalidBytes(baseline) || baseline.Type() != edited.Type() {
 		return
 	}
 	switch edited.Kind() {
 	case reflect.String:
-		edited.SetString(restoreLostBytesInString(baseline.String(), edited.String()))
+		restored, mixed := restoreLostBytesInString(baseline.String(), edited.String())
+		edited.SetString(restored)
+		if mixed && r.problem == "" {
+			r.problem = fmt.Sprintf("%s keeps Shift-JIS bytes of the file and has text typed into it: Ikemen GO decodes a value as Shift-JIS as a whole, so the typed text would be garbled; type the whole value again", path)
+		}
 	case reflect.Struct:
 		for i := 0; i < edited.NumField(); i++ {
-			if edited.Type().Field(i).IsExported() {
-				restoreLostBytes(baseline.Field(i), edited.Field(i))
+			field := edited.Type().Field(i)
+			if !field.IsExported() {
+				continue
 			}
+			name := jsonName(field)
+			if path != "" && name != "" {
+				name = path + "." + name
+			}
+			r.restore(baseline.Field(i), edited.Field(i), name)
 		}
 	case reflect.Slice:
-		restoreLostBytesInSlice(baseline, edited)
+		r.restoreSlice(baseline, edited, path)
 	case reflect.Map:
 		iter := edited.MapRange()
 		for iter.Next() {
@@ -132,12 +159,12 @@ func restoreLostBytes(baseline, edited reflect.Value) {
 			}
 			value := reflect.New(iter.Value().Type()).Elem()
 			value.Set(iter.Value())
-			restoreLostBytes(original, value)
+			r.restore(original, value, fmt.Sprintf("%s[%v]", path, iter.Key()))
 			edited.SetMapIndex(iter.Key(), value)
 		}
 	case reflect.Pointer:
 		if !baseline.IsNil() && !edited.IsNil() {
-			restoreLostBytes(baseline.Elem(), edited.Elem())
+			r.restore(baseline.Elem(), edited.Elem(), path)
 		}
 	}
 }
@@ -145,8 +172,12 @@ func restoreLostBytes(baseline, edited reflect.Value) {
 // restoreLostBytesInString returns edited with the original bytes put back
 // in the characters before and after the part the editor changed: the
 // characters that edited and the lossy form of original share at its start
-// and at its end.
-func restoreLostBytesInString(original, edited string) string {
+// and at its end. mixed reports that the result holds bytes that are not UTF-8
+// and, in the part the editor changed, a character that is not ASCII.
+func restoreLostBytesInString(original, edited string) (restored string, mixed bool) {
+	if !utf8.ValidString(edited) {
+		return edited, false // it still holds raw bytes (a model that did not go through JSON)
+	}
 	var pieces []string // the bytes of each character of original
 	for i := 0; i < len(original); {
 		_, size := utf8.DecodeRuneInString(original[i:])
@@ -166,16 +197,18 @@ func restoreLostBytesInString(original, edited string) string {
 		same(pieces[len(pieces)-1-suffix], runes[len(runes)-1-suffix]) {
 		suffix++
 	}
+	changed := string(runes[prefix : len(runes)-suffix])
 	var out strings.Builder
 	out.WriteString(strings.Join(pieces[:prefix], ""))
-	out.WriteString(string(runes[prefix : len(runes)-suffix]))
+	out.WriteString(changed)
 	out.WriteString(strings.Join(pieces[len(pieces)-suffix:], ""))
-	return out.String()
+	restored = out.String()
+	return restored, !utf8.ValidString(restored) && strings.ContainsFunc(changed, func(r rune) bool { return r >= utf8.RuneSelf })
 }
 
 // restoreLostBytesInSlice pairs the elements of two slices: the elements equal
 // once lossy are paired in order, the elements left over are paired by position.
-func restoreLostBytesInSlice(baseline, edited reflect.Value) {
+func (r *bytesRestorer) restoreSlice(baseline, edited reflect.Value, path string) {
 	pairedWith := make([]int, edited.Len()) // baseline index + 1, 0 when not paired
 	taken := make([]bool, baseline.Len())
 	next := 0
@@ -193,14 +226,14 @@ func restoreLostBytesInSlice(baseline, edited reflect.Value) {
 	free := 0
 	for j := 0; j < edited.Len(); j++ {
 		if pairedWith[j] != 0 {
-			restoreLostBytes(baseline.Index(pairedWith[j]-1), edited.Index(j))
+			r.restore(baseline.Index(pairedWith[j]-1), edited.Index(j), fmt.Sprintf("%s[%d]", path, j))
 			continue
 		}
 		for free < baseline.Len() && taken[free] {
 			free++
 		}
 		if free < baseline.Len() {
-			restoreLostBytes(baseline.Index(free), edited.Index(j))
+			r.restore(baseline.Index(free), edited.Index(j), fmt.Sprintf("%s[%d]", path, j))
 			taken[free] = true
 		}
 	}

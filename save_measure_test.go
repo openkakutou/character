@@ -3,6 +3,7 @@ package character
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/openkakutou/character/cmd"
 	"github.com/openkakutou/character/cns"
 	"github.com/openkakutou/character/def"
+	"github.com/openkakutou/character/zss"
 )
 
 // This file measures what one editor edit does to a saved file on a real
@@ -63,6 +65,8 @@ type measureTotal struct {
 	removed                       int
 	comments, bytes, high         int
 	readback, errors              int
+	maxRemoved, maxAdded          int
+	noisyExample                  string
 	example                       string
 }
 
@@ -131,11 +135,37 @@ func jsonCopy[T any](model T) T {
 var noEdit = measureEdit{"no edit", 0, 0, func(any) bool { return true }}
 
 func measureKinds() []measureKind {
+	kinds := baseMeasureKinds()
+	// a .st file is read as a .cns file
+	for _, kind := range kinds {
+		if kind.ext == "cns" {
+			kind.ext = "st"
+			kinds = append(kinds, kind)
+			break
+		}
+	}
+	return kinds
+}
+
+func baseMeasureKinds() []measureKind {
 	return []measureKind{
 		{
 			ext: "def",
 			edits: []measureEdit{
 				noEdit,
+				{"definition key added", 0, 1, func(m any) bool {
+					info := m.(*def.CharacterInfo)
+					if info.Name == "" && info.Author == "" {
+						return false // no [Info] section: a new section is a different edit
+					}
+					for _, field := range []*string{&info.MugenVersion, &info.IkemenVersion, &info.Model} {
+						if *field == "" {
+							*field = "added"
+							return true
+						}
+					}
+					return false
+				}},
 				{"definition field", 1, 1, func(m any) bool {
 					info := m.(*def.CharacterInfo)
 					if info.Author != "" {
@@ -198,6 +228,59 @@ func measureKinds() []measureKind {
 						return true
 					})
 				}},
+				{"frame added", 0, 1, func(m any) bool {
+					return editAnimation(m, func(a *air.Animation) bool {
+						for j := range a.Frames {
+							if a.Frames[j].Pose == nil && len(a.Frames[j].Clsn1) == 0 && len(a.Frames[j].Clsn2) == 0 {
+								a.Frames = append(a.Frames[:j+1], a.Frames[j:]...)
+								if a.LoopStart > j {
+									a.LoopStart++ // the loop still starts at the same frame
+								}
+								return true
+							}
+						}
+						return false
+					})
+				}},
+				{"frame removed", 1, 0, func(m any) bool {
+					return editAnimation(m, func(a *air.Animation) bool {
+						if len(a.Frames) < 2 {
+							return false
+						}
+						last := len(a.Frames) - 1
+						if len(a.Frames[last].Clsn1)+len(a.Frames[last].Clsn2) > 0 || a.Frames[last].Pose != nil {
+							return false
+						}
+						a.Frames = a.Frames[:last]
+						if a.LoopStart >= len(a.Frames) {
+							a.LoopStart = 0 // a loop start never reads past the frames
+						}
+						return true
+					})
+				}},
+				{"animation removed", -1, -1, func(m any) bool {
+					anims := m.(*[]air.Animation)
+					if len(*anims) < 3 {
+						return false
+					}
+					i := len(*anims) / 2
+					*anims = append((*anims)[:i], (*anims)[i+1:]...)
+					return true
+				}},
+				{"animation added", -1, -1, func(m any) bool {
+					anims := m.(*[]air.Animation)
+					if len(*anims) == 0 {
+						return false
+					}
+					next := 0
+					for _, a := range *anims {
+						next = max(next, a.Number+1)
+					}
+					copyOf := jsonCopy((*anims)[len(*anims)/2])
+					copyOf.Number = next
+					*anims = append(*anims, copyOf)
+					return true
+				}},
 				{"box added", 1, 2, func(m any) bool {
 					return editFrame(m, func(f *air.Frame) bool {
 						if len(f.Clsn2) == 0 {
@@ -247,6 +330,31 @@ func measureKinds() []measureKind {
 				{"command name", 1, 1, func(m any) bool {
 					return editCommand(m, func(c *cmd.Command) { c.Name += "x" })
 				}},
+				{"command removed", -1, -1, func(m any) bool {
+					file := m.(*cmd.CommandFile)
+					if len(file.Commands) < 3 {
+						return false
+					}
+					i := len(file.Commands) / 2
+					file.Commands = append(file.Commands[:i], file.Commands[i+1:]...)
+					return true
+				}},
+				{"command added", -1, -1, func(m any) bool {
+					file := m.(*cmd.CommandFile)
+					if len(file.Commands) == 0 {
+						return false
+					}
+					added := file.Commands[len(file.Commands)/2]
+					added.Name += "_added"
+					file.Commands = append(file.Commands, added)
+					return true
+				}},
+				{"controller removed", -1, -1, func(m any) bool {
+					return removeController(m.(*cmd.CommandFile).States)
+				}},
+				{"controller added", -1, -1, func(m any) bool {
+					return addController(m.(*cmd.CommandFile).States)
+				}},
 				{"controller parameter", 1, 1, func(m any) bool {
 					return editController(m.(*cmd.CommandFile).States, func(c *cns.Controller) bool {
 						return editParameter(c)
@@ -283,9 +391,74 @@ func measureKinds() []measureKind {
 			},
 		},
 		{
+			ext: "zss",
+			edits: []measureEdit{
+				noEdit,
+				{"block body", 1, 1, func(m any) bool {
+					script := m.(*zss.Script)
+					for i := len(script.Blocks) / 2; i < len(script.Blocks); i++ {
+						lines := strings.Split(script.Blocks[i].Body, "\n")
+						for j := range lines {
+							if strings.TrimSpace(lines[j]) != "" {
+								lines[j] += " "
+								script.Blocks[i].Body = strings.Join(lines, "\n")
+								return true
+							}
+						}
+					}
+					return false
+				}},
+				{"block removed", -1, -1, func(m any) bool {
+					script := m.(*zss.Script)
+					if len(script.Blocks) < 2 {
+						return false
+					}
+					i := len(script.Blocks) / 2
+					script.Blocks = append(script.Blocks[:i], script.Blocks[i+1:]...)
+					return true
+				}},
+				{"block added", -1, -1, func(m any) bool {
+					script := m.(*zss.Script)
+					script.Blocks = append(script.Blocks, zss.Block{Kind: zss.BlockKindFunction, Name: "AddedByTheMeasure", Params: []string{}, Ret: []string{}, HeaderParams: map[string]string{}, Body: "helper{id: 1;}\n"})
+					return true
+				}},
+			},
+			model: func(data []byte) (any, error) {
+				doc, err := zss.ParseDocument(bytes.NewReader(data))
+				if err != nil {
+					return nil, err
+				}
+				script := doc.Script
+				return &script, nil
+			},
+			save: func(o []byte, m any) ([]byte, error) { return SerializeZss(o, *m.(*zss.Script)) },
+			clone: func(m any) any {
+				c := jsonCopy(*m.(*zss.Script))
+				return &c
+			},
+			same: func(b []byte, asked any, lossy bool) (any, any, bool) {
+				doc, err := zss.ParseDocument(bytes.NewReader(b))
+				if err != nil {
+					return nil, nil, false
+				}
+				a := withoutTrailingTrivia(normalizeScriptForJSON(doc.Script))
+				w := withoutTrailingTrivia(normalizeScriptForJSON(*asked.(*zss.Script)))
+				if lossy {
+					a, w = jsonCopy(a), jsonCopy(w)
+				}
+				return a, w, firstDifference("", reflect.ValueOf(a), reflect.ValueOf(w)) == ""
+			},
+		},
+		{
 			ext: "cns",
 			edits: []measureEdit{
 				noEdit,
+				{"controller removed", -1, -1, func(m any) bool {
+					return removeController(*m.(*[]cns.StateDef))
+				}},
+				{"controller added", -1, -1, func(m any) bool {
+					return addController(*m.(*[]cns.StateDef))
+				}},
 				{"controller parameter", 1, 1, func(m any) bool {
 					return editController(*m.(*[]cns.StateDef), editParameter)
 				}},
@@ -335,6 +508,57 @@ func editFrame(m any, change func(*air.Frame) bool) bool {
 				if change(&anims[i].Frames[j]) {
 					return true
 				}
+			}
+		}
+	}
+	return false
+}
+
+// editAnimation applies change to the first suitable animation of the second half of the file.
+func editAnimation(m any, change func(*air.Animation) bool) bool {
+	anims := *m.(*[]air.Animation)
+	for pass := 0; pass < 2; pass++ {
+		start := 0
+		if pass == 0 {
+			start = len(anims) / 2
+		}
+		for i := start; i < len(anims); i++ {
+			if change(&anims[i]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// removeController removes the last controller of the first state of the second half that has two or more.
+func removeController(states []cns.StateDef) bool {
+	for pass := 0; pass < 2; pass++ {
+		start := 0
+		if pass == 0 {
+			start = len(states) / 2
+		}
+		for i := start; i < len(states); i++ {
+			if len(states[i].Controllers) >= 2 {
+				states[i].Controllers = states[i].Controllers[:len(states[i].Controllers)-1]
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// addController appends a copy of a controller to the end of its state.
+func addController(states []cns.StateDef) bool {
+	for pass := 0; pass < 2; pass++ {
+		start := 0
+		if pass == 0 {
+			start = len(states) / 2
+		}
+		for i := start; i < len(states); i++ {
+			if n := len(states[i].Controllers); n >= 1 {
+				states[i].Controllers = append(states[i].Controllers, jsonCopy(states[i].Controllers[n-1]))
+				return true
 			}
 		}
 	}
@@ -418,6 +642,15 @@ func TestCorpus_MeasureOneEditSave(t *testing.T) {
 	}
 
 	kinds := measureKinds()
+	if only := os.Getenv("CHARACTER_MEASURE_EXT"); only != "" {
+		var kept []measureKind
+		for _, kind := range kinds {
+			if strings.Contains(","+only+",", ","+kind.ext+",") {
+				kept = append(kept, kind)
+			}
+		}
+		kinds = kept
+	}
 	files := map[string][]string{}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -465,7 +698,28 @@ func TestCorpus_MeasureOneEditSave(t *testing.T) {
 					removed, added, comments, byteCount, high := measureDiff(data, saved)
 					lostLines := max(0, removed-edit.idealRemoved)
 					noise := lostLines + max(0, added-edit.idealAdded)
+					if edit.idealRemoved < 0 {
+						// a whole element comes or goes: the saved text must be the original with one run
+						// of lines taken out (removed) or put in (added), and nothing else
+						wasRemoved := strings.HasSuffix(edit.name, "removed")
+						before, after, taken, put := changedRun(data, saved)
+						lostLines, noise = 0, 0
+						if wasRemoved {
+							noise = put
+							removed, added, comments, byteCount, high = measureDiff(before, after)
+							tot.maxRemoved = max(tot.maxRemoved, taken)
+						} else {
+							noise = taken
+							tot.maxAdded = max(tot.maxAdded, put)
+						}
+						if noise == 0 {
+							removed, added = 0, 0
+						}
+					}
 					if noise > 0 {
+						if tot.noisyExample == "" || noise > tot.maxNoise {
+							tot.noisyExample = fmt.Sprintf("%s (%d)", paths[p], noise)
+						}
 						tot.noisy++
 						tot.noise += noise
 						tot.maxNoise = max(tot.maxNoise, noise)
@@ -485,9 +739,30 @@ func TestCorpus_MeasureOneEditSave(t *testing.T) {
 			}
 			for e, edit := range kind.edits {
 				tot := totals[e]
-				t.Logf("%-3s %-6s %-20s files=%d noisy=%d noiseLines=%d maxNoise=%d removed=%d commentsLost=%d bytesChanged=%d highBytesLost=%d readbackDiff=%d errors=%d %s",
-					kind.ext, mode, edit.name, tot.files, tot.noisy, tot.noise, tot.maxNoise, tot.removed, tot.comments, tot.bytes, tot.high, tot.readback, tot.errors, tot.example)
+				t.Logf("%-3s %-6s %-20s files=%d noisy=%d noiseLines=%d maxNoise=%d removed=%d commentsLost=%d bytesChanged=%d highBytesLost=%d readbackDiff=%d errors=%d maxRemovedLines=%d maxAddedLines=%d noisiest=%s %s",
+					kind.ext, mode, edit.name, tot.files, tot.noisy, tot.noise, tot.maxNoise, tot.removed, tot.comments, tot.bytes, tot.high, tot.readback, tot.errors, tot.maxRemoved, tot.maxAdded, tot.noisyExample, tot.example)
 			}
 		}
 	}
+}
+
+// changedRun cuts the lines both texts start with and the lines both end with. It
+// returns the two texts without the changed run (before is the original, after the
+// saved text, so that what is outside the run can be compared), and the number of
+// lines taken out of the original and put into the saved text by the run.
+func changedRun(original, saved []byte) (before, after []byte, taken, put int) {
+	o := strings.SplitAfter(string(original), "\n")
+	n := strings.SplitAfter(string(saved), "\n")
+	prefix := 0
+	for prefix < len(o) && prefix < len(n) && o[prefix] == n[prefix] {
+		prefix++
+	}
+	suffix := 0
+	for suffix < len(o)-prefix && suffix < len(n)-prefix && o[len(o)-1-suffix] == n[len(n)-1-suffix] {
+		suffix++
+	}
+	keep := func(lines []string) []byte {
+		return []byte(strings.Join(lines[:prefix], "") + strings.Join(lines[len(lines)-suffix:], ""))
+	}
+	return keep(o), keep(n), len(o) - prefix - suffix, len(n) - prefix - suffix
 }

@@ -100,7 +100,7 @@ func indexSource(source []byte) sourceLayout {
 			firstLine[slotID] = n
 		}
 		switch {
-		case section == "info" && (lk == "name" || lk == "author"):
+		case section == "info" && (lk == "name" || lk == "author" || lk == "mugenversion" || lk == "ikemenversion"):
 			l.scalars[section+"."+lk] = append(l.scalars[section+"."+lk], n)
 		case section == "files" && scalarFileKeys[lk]:
 			l.scalars[section+"."+lk] = append(l.scalars[section+"."+lk], n)
@@ -147,6 +147,8 @@ type scalarField struct {
 var scalarFields = []scalarField{
 	{"info", "name", func(i *CharacterInfo) *string { return &i.Name }},
 	{"info", "author", func(i *CharacterInfo) *string { return &i.Author }},
+	{"info", "mugenversion", func(i *CharacterInfo) *string { return &i.MugenVersion }},
+	{"info", "ikemenversion", func(i *CharacterInfo) *string { return &i.IkemenVersion }},
 	{"files", "sprite", func(i *CharacterInfo) *string { return &i.SpriteFile }},
 	{"files", "model", func(i *CharacterInfo) *string { return &i.Model }},
 	{"files", "anim", func(i *CharacterInfo) *string { return &i.AnimationFile }},
@@ -234,7 +236,7 @@ func (d *Document) serializeEdited(w io.Writer, info CharacterInfo) error {
 			replace[idx] = patchValue(l.lines[idx].body, newV)
 		case newV != "":
 			value := newV
-			if f.section == "info" {
+			if f.section == "info" && (f.key == "name" || f.key == "author") {
 				value = fmt.Sprintf("%q", newV)
 			}
 			adds[f.section] = append(adds[f.section], f.key+" = "+value)

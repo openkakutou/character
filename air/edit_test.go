@@ -395,25 +395,101 @@ func TestSerializeEditedAppendedFrameOfActionWithLoopstartAfterLastFrameKeepsIts
 	}
 }
 
-func TestSerializeEditedFrameOfActionWithTwoLoopstartsIsRegenerated(t *testing.T) {
-	src := "[Begin Action 0] ;h\nLoopstart\n0,0, 0,0, 1 ;keep?\nLoopstart\n0,1, 0,0, 1\n"
+func TestSerializeEditedFrameOfActionWithTwoLoopstartsIsPatchedInPlace(t *testing.T) {
+	src := "[Begin Action 0] ;h\nLoopstart\n0,0, 0,0, 1 ;keep\nLoopstart\n0,1, 0,0, 1\n"
 	got := editedOutput(t, src, func(a []Animation) []Animation {
 		a[0].Frames[0].Time = 9
 		return a
 	})
-	want := "[Begin Action 0]\n0,0, 0,0, 9\nLoopstart\n0,1, 0,0, 1\n"
+	want := "[Begin Action 0] ;h\nLoopstart\n0,0, 0,0, 9 ;keep\nLoopstart\n0,1, 0,0, 1\n"
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
 
-func TestSerializeEditedLoopStartOfActionWithTwoLoopstartsIsRegenerated(t *testing.T) {
-	src := "[Begin Action 0] ;h\nLoopstart\n0,0, 0,0, 1 ;keep?\nLoopstart\n0,1, 0,0, 1\n"
+func TestSerializeEditedLoopStartOfActionWithTwoLoopstartsTakesOutTheOnesAfterIt(t *testing.T) {
+	src := "[Begin Action 0] ;h\nLoopstart\n0,0, 0,0, 1 ;keep\nLoopstart\n0,1, 0,0, 1\n"
 	got := editedOutput(t, src, func(a []Animation) []Animation {
 		a[0].LoopStart = 0
 		return a
 	})
-	want := "[Begin Action 0]\n0,0, 0,0, 1\n0,1, 0,0, 1\n"
+	want := "[Begin Action 0] ;h\nLoopstart\n0,0, 0,0, 1 ;keep\n0,1, 0,0, 1\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedLoopStartMovedWithAFrameAddedMovesOnlyTheMarkerAndAddsTheFrame(t *testing.T) {
+	src := "[Begin Action 0]\n0,0, 0,0, 5 ;a\n0,1, 0,0, 5\nLoopstart\n0,2, 0,0, 5 ;c\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].Frames = append(a[0].Frames, Frame{Group: 0, Image: 3, Time: 7})
+		a[0].LoopStart = 1
+		return a
+	})
+	want := "[Begin Action 0]\n0,0, 0,0, 5 ;a\nLoopstart\n0,1, 0,0, 5\n0,2, 0,0, 5 ;c\n0,3, 0,0, 7\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedLoopStartOnAFrameAddedGetsTheMarkerAboveIt(t *testing.T) {
+	src := "[Begin Action 0]\n0,0, 0,0, 5 ;a\n0,1, 0,0, 5\nLoopstart\n0,2, 0,0, 5 ;c\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		frames := []Frame{a[0].Frames[0], {Group: 0, Image: 9, Time: 7}, a[0].Frames[1], a[0].Frames[2]}
+		a[0].Frames = frames
+		a[0].LoopStart = 1
+		return a
+	})
+	want := "[Begin Action 0]\n0,0, 0,0, 5 ;a\nLoopstart\n0,9, 0,0, 7\n0,1, 0,0, 5\n0,2, 0,0, 5 ;c\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedDeletingAFrameRightAfterTheMarkerLetsTheMarkerReadTheNextFrame(t *testing.T) {
+	src := "[Begin Action 0]\n0,0, 0,0, 5\nLoopstart\n0,1, 0,0, 5 ;b\n0,2, 0,0, 5 ;c\n0,3, 0,0, 5\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].Frames = append(a[0].Frames[:1], a[0].Frames[2:]...)
+		a[0].LoopStart = 1
+		return a
+	})
+	want := "[Begin Action 0]\n0,0, 0,0, 5\nLoopstart\n0,2, 0,0, 5 ;c\n0,3, 0,0, 5\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedDeletingAFrameWithStackedBlocksTakesTheBlocksThatDrewNothingToo(t *testing.T) {
+	src := "[Begin Action 0]\n0,0, 0,0, 5\nClsn2: 1\n Clsn2[0] = 1,2,3,4\nClsn2: 1\n Clsn2[0] = 5,6,7,8\n0,1, 0,0, 5\n0,2, 0,0, 5 ;c\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].Frames = append(a[0].Frames[:1], a[0].Frames[2:]...)
+		return a
+	})
+	want := "[Begin Action 0]\n0,0, 0,0, 5\n0,2, 0,0, 5 ;c\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedFrameOfActionWithStackedBlocksIsPatchedInPlace(t *testing.T) {
+	src := "[Begin Action 0] ;h\nClsn2: 1\n Clsn2[0] = 1,2,3,4 ;ignored\nClsn2: 1\n Clsn2[0] = 5,6,7,8 ;own\n0,0, 0,0, 5 ;a\n0,1, 0,0, 5\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].Frames[1].Time = 9
+		return a
+	})
+	want := "[Begin Action 0] ;h\nClsn2: 1\n Clsn2[0] = 1,2,3,4 ;ignored\nClsn2: 1\n Clsn2[0] = 5,6,7,8 ;own\n0,0, 0,0, 5 ;a\n0,1, 0,0, 9\n"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSerializeEditedFrameOfActionWithABlockAfterTheLastFrameIsPatchedInPlace(t *testing.T) {
+	src := "[Begin Action 0] ;h\n0,0, 0,0, 5 ;a\n0,1, 0,0, 5\nClsn2: 1\n Clsn2[0] = 1,2,3,4 ;dangling\n"
+	got := editedOutput(t, src, func(a []Animation) []Animation {
+		a[0].Frames[0].Time = 9
+		return a
+	})
+	want := "[Begin Action 0] ;h\n0,0, 0,0, 9 ;a\n0,1, 0,0, 5\nClsn2: 1\n Clsn2[0] = 1,2,3,4 ;dangling\n"
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
@@ -459,14 +535,14 @@ func TestSerializeEditedFrameInsertedBeforeFirstFrameLandsAboveItsClsnBlock(t *t
 	}
 }
 
-func TestSerializeEditedLoopMarkerMovingWithFrameCountChangeRegeneratesTheAction(t *testing.T) {
+func TestSerializeEditedLoopMarkerMovingWithFrameCountChangeIsPatchedInPlace(t *testing.T) {
 	src := "[Begin Action 0] ;h\n0,0, 0,0, 1 ;keep?\n0,1, 0,0, 1\n"
 	got := editedOutput(t, src, func(a []Animation) []Animation {
 		a[0].Frames = append(a[0].Frames, Frame{Group: 7, Time: 4})
 		a[0].LoopStart = 1
 		return a
 	})
-	want := "[Begin Action 0]\n0,0, 0,0, 1\nLoopstart\n0,1, 0,0, 1\n7,0, 0,0, 4\n"
+	want := "[Begin Action 0] ;h\n0,0, 0,0, 1 ;keep?\nLoopstart\n0,1, 0,0, 1\n7,0, 0,0, 4\n"
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}

@@ -333,6 +333,12 @@ taking one unified, extended `Character`, and for the JSON normalization.
 Exposed to a browser/JS caller as `saveDef`/`saveAir`/`saveCns`/`saveCmd`/
 `saveZss` on the WASM entrypoint — see [docs/wasm.md](wasm.md).
 
+`SerializeSff(original []byte, edits []SpriteEdit) ([]byte, error)` is the
+sprite sheet counterpart: it applies ordered add, replace and delete edits (each
+named by the sprite's group and image, with RGBA or indexed pixels, and an
+optional axis) to a v1 or v2 `.sff` and returns the new sheet; no edit returns
+`original`. Exposed as `saveSff` — see [docs/wasm.md](wasm.md#saving-a-sprite-sheet).
+
 #### Example
 
 ```go

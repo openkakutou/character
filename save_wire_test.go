@@ -9,6 +9,7 @@ import (
 	"github.com/openkakutou/character/cmd"
 	"github.com/openkakutou/character/cns"
 	"github.com/openkakutou/character/def"
+	"github.com/openkakutou/character/zss"
 )
 
 // The editor holds the model as JSON, which is UTF-8 only: every byte of a
@@ -238,5 +239,126 @@ func TestSerializeDef_ModelThroughJSON_EditingAShiftJISNameKeepsItsUntouchedByte
 				t.Fatalf("got %q, want %q", out, want)
 			}
 		})
+	}
+}
+
+func TestSerializeZss_ModelThroughJSON_KeepsShiftJISBodyOfOtherBlocks(t *testing.T) {
+	original := "[Statedef 200; type: S; ctrl: 0;]\nif AnimElem = 1 {\n\tmapAdd{map:\"\x82\xA0\";value:1}\n}\n\n" +
+		"[Function Eff()]\nhelper{id: 1;}\n"
+	parsed, err := zss.Parse(strings.NewReader(original))
+	if err != nil {
+		t.Fatalf("test setup: zss.Parse: %v", err)
+	}
+	script := throughJSON(t, parsed)
+	if !strings.Contains(script.Blocks[0].Body, "\uFFFD") {
+		t.Fatalf("test setup: the JSON model should hold U+FFFD, got %q", script.Blocks[0].Body)
+	}
+	script.Blocks[1].Body = strings.Replace(script.Blocks[1].Body, "id: 1", "id: 2", 1)
+
+	out, err := SerializeZss([]byte(original), script)
+	if err != nil {
+		t.Fatalf("SerializeZss returned an error: %v", err)
+	}
+	want := strings.Replace(original, "id: 1", "id: 2", 1)
+	if string(out) != want {
+		t.Fatalf("got %q, want %q", out, want)
+	}
+}
+
+func TestSerializeZss_EditThatTheTextDoesNotGiveBack_ErrorsNamingTheField(t *testing.T) {
+	original := []byte("[Statedef 200; type: S; ctrl: 0;]\nif AnimElem = 1 {\n}\n")
+	script, err := zss.Parse(strings.NewReader(string(original)))
+	if err != nil {
+		t.Fatalf("test setup: zss.Parse: %v", err)
+	}
+	// a body that holds a block header reads back as two blocks
+	script.Blocks[0].Body += "[Function Extra()]\n"
+	_, err = SerializeZss(original, script)
+	if err == nil || !strings.Contains(err.Error(), "blocks has 2 elements, 1 asked") {
+		t.Fatalf("want an error naming blocks, got %v", err)
+	}
+}
+
+// A comment above a block header reads as the end of the body of the block before it, so removing the block
+// before it moves the comment into the body above: the text is right, the model asked had it elsewhere.
+func TestSerializeZss_RemovedBlock_KeepsTheCommentAboveTheNextBlock(t *testing.T) {
+	original := "[Function A()]\nhelper{id: 1;}\n\n[Function B()]\nhelper{id: 2;}\n\n# about C\n[Function C()]\nhelper{id: 3;}\n"
+	script, err := zss.Parse(strings.NewReader(original))
+	if err != nil {
+		t.Fatalf("test setup: zss.Parse: %v", err)
+	}
+	script.Blocks = append(script.Blocks[:1], script.Blocks[2:]...)
+	out, err := SerializeZss([]byte(original), script)
+	if err != nil {
+		t.Fatalf("SerializeZss returned an error: %v", err)
+	}
+	want := "[Function A()]\nhelper{id: 1;}\n\n# about C\n[Function C()]\nhelper{id: 3;}\n"
+	if string(out) != want {
+		t.Fatalf("got %q, want %q", out, want)
+	}
+}
+
+// Ikemen GO reads the bytes of a file as they are, and decodes a value of a path (def, cmd, cns, sprite...)
+// as Shift-JIS as a whole when the whole is not valid UTF-8. A value that keeps Shift-JIS bytes and gets typed
+// text (UTF-8) would be decoded as Shift-JIS and the typed text garbled, so the save refuses it, naming the
+// field. A value that only holds typed text, or a typed ASCII change, is written as asked.
+func TestSerializeDef_ModelThroughJSON_TextTypedIntoAShiftJISValueIsRefused(t *testing.T) {
+	original := "[Info]\nname = \"\x83\x41\x83\x42 v1\"\nauthor = \"Someone\"\n"
+	parsed, err := def.Parse(strings.NewReader(original))
+	if err != nil {
+		t.Fatalf("test setup: def.Parse: %v", err)
+	}
+	info := throughJSON(t, parsed)
+	info.Name = "\uFFFDA\uFFFDB v1 \u3042"
+	_, err = SerializeDef([]byte(original), info)
+	if err == nil || !strings.Contains(err.Error(), "name") || !strings.Contains(err.Error(), "Shift-JIS") {
+		t.Fatalf("want an error naming name and Shift-JIS, got %v", err)
+	}
+
+	info = throughJSON(t, parsed)
+	info.Name = "\u3042 v1" // every Shift-JIS byte replaced: the value is typed text only
+	out, err := SerializeDef([]byte(original), info)
+	if err != nil {
+		t.Fatalf("a value of typed text only: %v", err)
+	}
+	if want := "[Info]\nname = \"\u3042 v1\"\nauthor = \"Someone\"\n"; string(out) != want {
+		t.Fatalf("got %q, want %q", out, want)
+	}
+}
+
+// A model that did not go through JSON still holds the raw bytes: a command added with a name that has them is written as it is.
+func TestSerializeCmd_ModelWithRawShiftJISBytes_AddedCommandKeepsItsName(t *testing.T) {
+	original := "[Command]\r\nname = \"\x82\xA0\"\r\ncommand = a\r\ntime = 1\r\n"
+	file, err := cmd.Parse(strings.NewReader(original))
+	if err != nil {
+		t.Fatalf("test setup: cmd.Parse: %v", err)
+	}
+	added := file.Commands[0]
+	added.Name += "_added"
+	file.Commands = append(file.Commands, added)
+	out, err := SerializeCmd([]byte(original), file)
+	if err != nil {
+		t.Fatalf("SerializeCmd returned an error: %v", err)
+	}
+	if !strings.Contains(string(out), "name = \"\x82\xA0_added\"") {
+		t.Fatalf("got %q", out)
+	}
+}
+
+func TestSerializeCmd_AddedCommandWithACombiningMarkInItsName_IsWrittenAsTyped(t *testing.T) {
+	original := "[Command]\r\nname = \"a\"\r\ncommand = a\r\ntime = 1\r\n"
+	file, err := cmd.Parse(strings.NewReader(original))
+	if err != nil {
+		t.Fatalf("test setup: cmd.Parse: %v", err)
+	}
+	added := file.Commands[0]
+	added.Name = "b\u0382\\x"
+	file.Commands = append(file.Commands, added)
+	out, err := SerializeCmd([]byte(original), file)
+	if err != nil {
+		t.Fatalf("SerializeCmd returned an error: %v", err)
+	}
+	if !strings.Contains(string(out), "name = \"b\u0382\\x\"") {
+		t.Fatalf("got %q", out)
 	}
 }
