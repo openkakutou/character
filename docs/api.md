@@ -10,6 +10,10 @@ covers what's implemented today.
 ```go
 type Character struct {
     Name          string
+    DisplayName   string         // the four below: see character/def
+    LifebarName   string
+    PalDefaults   []int
+    PalKeymap     map[string]int
     Author        string
     SpriteFile    string
     Model         string
@@ -295,6 +299,19 @@ panicking.
 
 Exposed to a browser/JS caller as `loadCmd` on the WASM entrypoint — see
 [docs/wasm.md](wasm.md).
+
+### The states without the rest
+
+```go
+func LoadStates(defBytes, cnsBytes, cmdBytes []byte, stateFiles map[string][]byte) (*CharacterStates, error)
+func (s *CharacterStates) JSON(light bool) ([]byte, error)
+```
+
+`LoadStates` reads what `LoadBytes` reads of the state files and nothing else.
+`CharacterStates` holds the fields `StateDefs`, `Commands`, `CommandError`,
+`Scripts`, `States` and `StateErrors` of `Character`, equal to those of
+`LoadBytes`. `JSON` writes them, whole or with each trigger line once; see
+[docs/wasm.md](wasm.md#every-states-controllers-in-one-call) for that shape.
 
 ### Saving edited characters
 
@@ -616,8 +633,12 @@ for _, frame := range animation.Frames {
 
 ```go
 type CharacterInfo struct {
-    Name          string   // display name
-    Author        string
+    Name          string   // [Info] name
+    DisplayName   string   // [Info] displayname, "" when absent: the select screen then shows Name
+    LifebarName   string   // [Info] lifebarname, "" when absent: the lifebar then shows the name of the select screen
+    Author        string   // as Ikemen GO: a ";" cuts it even between quotes
+    PalDefaults   []int    // [Info] pal.defaults, as Ikemen GO's list ("3x" is 3, text is 0, a space ends it)
+    PalKeymap     map[string]int // first [Palette Keymap]: the keys written ("a".."z2", see PaletteKeys) and their number
     MugenVersion  string   // [Info] mugenversion, as written ("" when absent)
     IkemenVersion string   // [Info] ikemenversion; Ikemen GO then reads the character with its consistent rules
     LocalCoordWidth, LocalCoordHeight int // [Info] localcoord, read-only (a save leaves the line as written)
@@ -653,15 +674,18 @@ func Parse(r io.Reader) (CharacterInfo, error)
 Reads MUGEN/Ikemen GO `.def` character definition text from `r` and returns
 the `CharacterInfo` it describes.
 
-Only the `[Info]`, `[Files]` and `[Arcade]` sections are recognized (matched
+Only the `[Info]`, `[Files]`, `[Arcade]` and `[Palette Keymap]` sections are recognized (matched
 case-insensitively, as are their keys; `[Arcade]` gives `IntroStoryboard` and
 `EndingStoryboard`, from its `intro.storyboard` and `ending.storyboard` keys);
-any other section — `[Palette Keymap]`, `[Quotes]`, and the like — is skipped without
+any other section — `[Quotes]` and the like — is skipped without
 validation, and parsing continues into the next known section rather than
-aborting. Within a known section, an unrecognized key (e.g. `displayname`) is likewise ignored. Comment lines (`;`, whole-line or trailing)
+aborting. A section is named as Ikemen GO names it: the text up to the first
+`]` or space, so `[Info ]` is another section, and a line that starts with `[`
+and does not end with `]` (once its comment is cut) ends the section before it
+and is skipped with its lines. Within a known section, an unrecognized key (e.g. `versiondate`) is likewise ignored. Comment lines (`;`, whole-line or trailing)
 are stripped before parsing, and a value may optionally be wrapped in double
 quotes, which are removed. As in Ikemen GO, only the first `[Info]`,
-`[Files]` and `[Arcade]` section are read (a later one is ignored like an
+`[Files]`, `[Arcade]` and `[Palette Keymap]` section are read (a later one is ignored like an
 unknown section), and a key written twice keeps its first value.
 `StateFiles` is sorted like Ikemen GO loads them (by the number of the
 `stN` key, `st` counting as 0; equal numbers, such as `st` and `st0`, keep
@@ -677,13 +701,24 @@ ignored rather than erroring, the same way an unrecognized key already is
 
 ### Error handling
 
-`Parse` returns a descriptive error identifying the offending line number,
-rather than panicking or silently producing incorrect data, when:
-- a `[...]` section header line is missing its closing `]`
-- the underlying reader itself fails
+`Parse` returns an error only when the underlying reader fails. An empty input
+is not an error: `Parse` returns a `CharacterInfo` with nothing but the default
+localcoord and a `nil` error.
 
-An empty input is not an error: `Parse` returns a zero-value `CharacterInfo`
-and a `nil` error.
+### Instead of a second reading of the `.def` or the `.cmd`
+
+What `game`'s `readDefInfo` (`select.go`) and `engine`'s `markWrittenZeroTimes`
+(`loader_zerotime.go`) read again is in the model; `c` is a loaded
+`Character` or the `CharacterInfo` of `def.Parse`, which hold the same fields:
+
+1. Name on the select screen: `c.DisplayName`, else `c.Name`, else the folder's name. (Ikemen GO shows no name at all for a `displayname` written empty; the model does not tell it from an absent one.)
+2. Name on the lifebar: `c.LifebarName`, else the name of step 1 without the folder.
+3. `c.Author` and `c.SpriteFile` as they are. An author with a `;` between quotes is cut there, its opening quote kept (`"Mouser`): that is what Ikemen GO shows.
+4. `c.PalDefaults` as it is; it can hold 0 or a palette the character does not have.
+5. Palette of button `i` (0 is a, 11 is z with start): `n, written := c.PalKeymap[def.PaletteKeys[i]]`; `!written` gives `i+1`, and a match plays an `n` below 1 or above the palette limit as palette 1.
+6. A stage's name and author on the select screen: `def.Parse` reads the `[Info]` of a stage's `.def` the same way.
+7. A command's window: `Time` when it is not 0 or `ZeroTime` is set, else `Defaults.Time` under the same rule, else 15. `ZeroTime` is what the engine marks with a time of -1.
+8. A command's buffer: 1 when `ZeroBufferTime` is set, else `BufferTime` when it is not 0, else `Defaults.BufferTime`, never below 1.
 
 ### Example
 
@@ -709,12 +744,13 @@ func Serialize(w io.Writer, info CharacterInfo) error
 ```
 
 Writes `info` to `w` as MUGEN/Ikemen GO `.def` text: an `[Info]` section
-followed by a `[Files]` section.
+followed by a `[Palette Keymap]` section when `PalKeymap` has entries, then a
+`[Files]` section.
 
 This produces valid, readable `.def` text that `Parse` reads back into an
 equivalent `CharacterInfo`, but it does not attempt a byte-exact round-trip
 of an original file's formatting, comments, or unrecognized sections — it
-always writes fresh output (see `Document`, below, for that case). `Name`
+always writes fresh output (see `Document`, below, for that case). The names
 and `Author` are always quoted, matching common `.def` convention; file
 references are written unquoted. A field left at its zero value (an empty
 string, or a nil/empty `StateFiles`/`Palettes`) is omitted from the output
@@ -751,7 +787,9 @@ edited `Info`, call `Document.SerializeEdited(w, info)`, mirroring
 first `[Info]`/`[Files]` section and to the first occurrence of a key, the
 ones `Parse` reads; appended `st`/`pal` keys use "max existing number + 1";
 removing a `st`/`pal` entry also removes the later lines repeating its key,
-which `Parse` ignored, so they do not take its place on the next read. An empty original falls back to a fresh
+which `Parse` ignored, so they do not take its place on the next read.
+`PalDefaults` and `PalKeymap` are patched, added and removed the same way, and
+written without quotes (Ikemen GO reads a quoted number as 0). An empty original falls back to a fresh
 `Serialize`. `SerializeEdited` is the supported way to save an edited model while
 keeping unrelated comments/ordering — see
 [`.vibe/decisions/033-format-preserving-edits-per-format-alignment.md`](../.vibe/decisions/033-format-preserving-edits-per-format-alignment.md).
@@ -1041,15 +1079,18 @@ type CommandFile struct {
 }
 
 type CommandDefaults struct {
-    Time       int // "command.time" — recognition buffer window, in ticks
-    BufferTime int // "command.buffer.time" — recognized-command duration, in ticks
+    Time       int  // "command.time" — recognition buffer window, in ticks
+    ZeroTime   bool // the file writes a "command.time" that reads 0
+    BufferTime int  // "command.buffer.time" — recognized-command duration, in ticks
 }
 
 type Command struct {
     Name       string // referenced by a linked state controller's trigger, e.g. `command = "holdback"`
     Input      string // raw, unevaluated MUGEN/Ikemen input-sequence expression, e.g. "~D, DF, F, a"
-    Time       int    // per-command override; 0 means "use CommandFile.Defaults.Time"
-    BufferTime int    // per-command override; 0 means "use CommandFile.Defaults.BufferTime"
+    Time       int    // per-command override; 0 means "use CommandFile.Defaults.Time" unless ZeroTime
+    ZeroTime   bool   // the file writes a "time" that reads 0, a window of its own
+    BufferTime int    // per-command override; 0 means "use CommandFile.Defaults.BufferTime" unless ZeroBufferTime
+    ZeroBufferTime bool // the file writes a "buffer.time" that reads 0, which Ikemen GO makes 1
 }
 ```
 
@@ -1083,10 +1124,9 @@ case-insensitively, as are their keys) populate
 `[Statedef -1]` and its `[State ...]` controllers — is left for a delegated
 `cns.Parse` call to decode into `States`. Within `[Defaults]`/`[Command]`,
 `command.time`/`time` and `command.buffer.time`/`buffer.time` set the
-numeric fields; a value that isn't a literal integer is ignored, leaving
-the field at zero (this package has no `cns.StateDef.HeaderExprs`-style
-expression escape hatch for these two fields — real `.cmd` files don't
-appear to need one).
+numeric fields, read as Ikemen GO's `Atoi`: `12f` is 12, `0]` and any other
+text (quotes included) are 0, a number is clamped to 32 bits, and an empty value
+is none. `ZeroTime` and `ZeroBufferTime` tell a 0 the file writes from no value.
 
 Real-world `.cmd` files sometimes omit the `[Statedef -1]` header entirely
 before their `[State ...]` controllers, since `-1` is the only Statedef
@@ -1102,12 +1142,8 @@ so `RealStates` is what `character.Load` merges into `Character.States`. See
 
 ### Error handling
 
-`Parse` returns a descriptive error identifying the offending line number,
-rather than panicking or silently producing incorrect data, when:
-- a `[Remap]`/`[Defaults]`/`[Command]` section header line is missing its
-  closing `]` (a bracket line missing `]` that isn't an attempt at one of
-  those three — e.g. a `[State ...]` header — is left for `cns.Parse`, which
-  skips it when it lacks its `]`)
+A bracket line that does not end with `]` is skipped with its lines, whichever
+header it tried to write. `Parse` returns a descriptive error when:
 - the delegated `cns.Parse` call itself returns an error (a malformed
   `[Statedef -1]`/`[State ...]` block)
 - the underlying reader itself fails
@@ -1132,9 +1168,10 @@ This produces valid, readable `.cmd` text that `Parse` reads back into an
 equivalent `CommandFile`, but it does not attempt a byte-exact round-trip
 of an original file's formatting or comments — it always writes fresh
 output (see `Document`, below, for that case). `Remap` is written sorted by
-key for deterministic output. A `Command`'s `Time`/`BufferTime` is only
-written when non-zero — writing an explicit `0` would round-trip into a
-real override instead of staying "unset, use `Defaults`". `Serialize`
+key for deterministic output. A time of 0 is written only when its
+`ZeroTime`/`ZeroBufferTime` is set, in `[Defaults]` too: a written `0` is a
+value of its own, not "unset". A time that is not 0 is written whatever these
+say. `Serialize`
 returns an error rather than panicking if the underlying writer fails.
 
 ### Comment-preserving round trip

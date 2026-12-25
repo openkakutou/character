@@ -13,6 +13,7 @@
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -299,6 +300,22 @@ assert(
 	"saveDef (stcommon, stateCommonFile absent from the edited JSON) is byte-identical to the original .def",
 );
 
+// The names and palettes the select screen and the lifebar use: load gives them, saveDef takes them back.
+const selectDefText = '[Info]\nname = "A"\ndisplayname = "B"\nlifebarname = "C"\npal.defaults = 2, 1x ; p\n[State -1\n[Palette Keymap]\na = 3\nb = 0]\n';
+const selectDefBytes = new TextEncoder().encode(selectDefText);
+const selectLoad = globalThis.OpenKakutouCharacter.load(selectDefBytes, airBytes, sffBytes, cnsBytes);
+assert(selectLoad.error === null, `load (.def with a broken section header) reports no error (got: ${selectLoad.error})`);
+const selectInfo = JSON.parse(selectLoad.character ?? "{}");
+assert(selectInfo.displayName === "B" && selectInfo.lifebarName === "C", "load gives displayName and lifebarName");
+assert(JSON.stringify(selectInfo.palDefaults) === "[2,1]" && JSON.stringify(selectInfo.palKeymap) === '{"a":3,"b":0}', `load gives palDefaults and palKeymap (got: ${JSON.stringify([selectInfo.palDefaults, selectInfo.palKeymap])})`);
+const selectSame = globalThis.OpenKakutouCharacter.saveDef(selectDefBytes, JSON.stringify(selectInfo));
+assert(selectSame.error === null && new TextDecoder().decode(selectSame.bytes) === selectDefText, `saveDef (names and palettes, no edits) is byte-identical (got: ${selectSame.error})`);
+const selectEdited = globalThis.OpenKakutouCharacter.saveDef(selectDefBytes, JSON.stringify({ palDefaults: [4], palKeymap: { a: 5 } }));
+assert(
+	selectEdited.error === null && new TextDecoder().decode(selectEdited.bytes) === selectDefText.replace("2, 1x", "4").replace("a = 3", "a = 5").replace("b = 0]\n", ""),
+	`saveDef changes only the palettes sent (got: ${selectEdited.error})`,
+);
+
 // saveDef: an edit is reflected in the output.
 const renamedInfo = { ...editedInfo, name: "Renamed via WASM" };
 const saveDefEditedResult = globalThis.OpenKakutouCharacter.saveDef(defBytes, JSON.stringify(renamedInfo));
@@ -350,6 +367,39 @@ assert(
 // loadCmd is a standalone per-format entry point alongside `load`'s
 // `commands` field; this exercises cmd bytes directly rather than through
 // `character`.
+
+// loadStates: what load gives of the state files, for a character loaded without its controllers.
+const statesDefBytes = new TextEncoder().encode("[Info]\nname = S\n[Files]\ncns = a.cns\ncmd = a.cmd\nst = a.cns\nst1 = b.zss\nst2 = gone.cns\n");
+const statesCmdBytes = new TextEncoder().encode('[Command]\nname = "a"\ncommand = a\n[Statedef -1]\n[State -1, x]\ntype = ChangeState\nvalue = 200\ntriggerall = 1\ntrigger1 = command = "a"\n');
+const statesFiles = { "a.cns": cnsBytes, "b.zss": new TextEncoder().encode("[Statedef 900]\nx\n") };
+const wholeLoad = globalThis.OpenKakutouCharacter.load(statesDefBytes, airBytes, sffBytes, cnsBytes, null, statesCmdBytes, statesFiles);
+const bareLoad = globalThis.OpenKakutouCharacter.load(statesDefBytes, airBytes, sffBytes, cnsBytes, null, statesCmdBytes, statesFiles, null, { controllers: false });
+const statesOnly = globalThis.OpenKakutouCharacter.loadStates(statesDefBytes, cnsBytes, statesCmdBytes, statesFiles);
+assert(statesOnly.error === null, `loadStates reports no error (got: ${statesOnly.error})`);
+const completed = Object.assign(JSON.parse(bareLoad.character), JSON.parse(statesOnly.states));
+assert(isDeepStrictEqual(completed, JSON.parse(wholeLoad.character)), "load without the controllers + loadStates is load");
+const lightStates = JSON.parse(globalThis.OpenKakutouCharacter.loadStates(statesDefBytes, cnsBytes, statesCmdBytes, statesFiles, { light: true }).states);
+const lightController = lightStates.commands.states[0].controllers[0];
+assert(JSON.stringify(lightController.triggerNumbers) === "[0,1]" && lightController.triggers.length === 2 && lightController.triggerLines === undefined, `loadStates (light) gives each trigger once (got: ${JSON.stringify(lightController)})`);
+assert(globalThis.OpenKakutouCharacter.loadStates(statesDefBytes, cnsBytes, null, null).error === null, "loadStates takes null for no .cmd and no state file");
+assert(typeof globalThis.OpenKakutouCharacter.loadStates(statesDefBytes).error === "string", "loadStates (missing arguments) reports an error");
+
+// openSff / closeSff: a handle stands for the bytes of a sheet until it is closed.
+const opened = globalThis.OpenKakutouCharacter.openSff(sffBytes);
+assert(opened.error === null && typeof opened.sheet === "number", `openSff gives a handle (got: ${JSON.stringify(opened)})`);
+const byHandle = globalThis.OpenKakutouCharacter.resolveSprites(opened.sheet, [[0, 0]], null);
+const byBytes = globalThis.OpenKakutouCharacter.resolveSprites(sffBytes, [[0, 0]], null);
+assert(byHandle[0].error === null && isDeepStrictEqual(byHandle, byBytes), "resolveSprites by handle gives what the bytes give");
+assert(globalThis.OpenKakutouCharacter.load(statesDefBytes, airBytes, opened.sheet, cnsBytes, null, statesCmdBytes, statesFiles).character === wholeLoad.character, "load by handle gives what the bytes give");
+assert(globalThis.OpenKakutouCharacter.closeSff(opened.sheet).closed === true && globalThis.OpenKakutouCharacter.closeSff(opened.sheet).closed === false, "closeSff closes a sheet once");
+assert(/no open sheet/.test(globalThis.OpenKakutouCharacter.resolveSprites(opened.sheet, [[0, 0]], null)[0].error), "resolveSprites with a closed handle reports an error");
+
+// loadCmd: a time written 0 is told from no time, and saveCmd leaves its line as it is.
+const zeroCmdBytes = new TextEncoder().encode('[Command]\nname = "cpu7"\ncommand = y, x\ntime = 0]\n[Command]\nname = "b"\ncommand = b\n');
+const zeroCommandFile = JSON.parse(globalThis.OpenKakutouCharacter.loadCmd(zeroCmdBytes).commandFile ?? "{}");
+assert(zeroCommandFile.commands?.[0]?.time === 0 && zeroCommandFile.commands[0].zeroTime === true && zeroCommandFile.commands[1].zeroTime === undefined, "loadCmd says which command writes a time of 0");
+const zeroCmdSaved = globalThis.OpenKakutouCharacter.saveCmd(zeroCmdBytes, JSON.stringify(zeroCommandFile));
+assert(zeroCmdSaved.error === null && Buffer.from(zeroCmdSaved.bytes).equals(Buffer.from(zeroCmdBytes)), `saveCmd keeps a written zero byte-for-byte (got: ${zeroCmdSaved.error})`);
 
 // loadCmd: nominal, MUGEN-style .cmd (explicit [Statedef -1], [Remap]).
 const mugenCmdBytes = new TextEncoder().encode(

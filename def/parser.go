@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,7 +49,7 @@ const (
 // readLocalCoord reads a "localcoord" value as ReadI32 does (src/common.go:
 // 1102-1116): split on commas, the first two parts that are not empty set the
 // width and the height through Atoi, the others are ignored. An empty value
-// sets nothing; value has already lost its quotes and comment.
+// sets nothing. The value keeps its quotes, as in Ikemen GO.
 func readLocalCoord(info *CharacterInfo, value string) {
 	for i, part := range strings.Split(value, ",") {
 		part = strings.TrimSpace(part)
@@ -82,7 +83,7 @@ func firstOfKey(seen map[string]bool, section, key string) bool {
 // Parse reads MUGEN/Ikemen GO .def character definition text from r and
 // returns the CharacterInfo it describes.
 //
-// Only the "[Info]", "[Files]" and "[Arcade]" sections (matched case-insensitively) are
+// Only the first "[Info]", "[Files]", "[Arcade]" and "[Palette Keymap]" sections (matched case-insensitively) are
 // recognized; any other section's lines are skipped without validation, and
 // parsing continues into the next known section rather than aborting — see
 // .vibe/decisions/009-def-parse-ignores-unknown-sections.md. Within a known
@@ -91,9 +92,9 @@ func firstOfKey(seen map[string]bool, section, key string) bool {
 // be wrapped in double quotes, which are removed. StateFiles are ordered by
 // numeric suffix, "st" counting as 0; for every key read from [Info] and
 // [Files] only the first value of a duplicated key is kept; Palettes by numeric suffix; ties keep file order (per CharacterInfo's documented field order). An empty
-// input returns a zero-value CharacterInfo and a nil error. A malformed section
-// header still returns a descriptive error naming the offending line, as
-// does a reader that fails outright. A content line inside a known section
+// input returns a zero-value CharacterInfo and a nil error. A header that does
+// not end with "]" ends the section before it and is skipped with its lines, as
+// in Ikemen GO; only a reader that fails is an error. A content line inside a known section
 // that isn't a valid key=value pair (missing "=") is ignored rather than
 // erroring, the same way an unrecognized key already is — real MUGEN/Ikemen
 // engines tolerate it.
@@ -118,26 +119,18 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 	seenSections := map[string]bool{}
 	var movelists []MovelistRef
 
-	lineNumber := 0
 	for scanner.Scan() {
-		lineNumber++
 		line := stripComment(scanner.Text())
 		if line == "" {
 			continue
 		}
 
 		if strings.HasPrefix(line, "[") {
-			if !strings.HasSuffix(line, "]") {
-				return CharacterInfo{}, fmt.Errorf("def: line %d: malformed section header %q", lineNumber, line)
-			}
-			currentSection = strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
-			if isRepeatedKnownSection(seenSections, currentSection) {
-				currentSection = ""
-			}
+			currentSection = openSection(seenSections, line)
 			continue
 		}
 
-		if !isParsedSection(currentSection) {
+		if currentSection == "" {
 			// Content of an unrecognized section has no place in
 			// CharacterInfo; skip it without validation.
 			continue
@@ -156,9 +149,9 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 		case "arcade":
 			switch {
 			case strings.EqualFold(key, "intro.storyboard") && firstOfKey(seenKeys, currentSection, key):
-				info.IntroStoryboard = value
+				info.IntroStoryboard = unquote(value)
 			case strings.EqualFold(key, "ending.storyboard") && firstOfKey(seenKeys, currentSection, key):
-				info.EndingStoryboard = value
+				info.EndingStoryboard = unquote(value)
 			}
 		case "info":
 			lowerKey := strings.ToLower(key)
@@ -167,17 +160,37 @@ func Parse(r io.Reader) (CharacterInfo, error) {
 			}
 			switch lowerKey {
 			case "name":
-				info.Name = value
+				info.Name = unquote(value)
+			case "displayname":
+				info.DisplayName = unquote(value)
+			case "lifebarname":
+				info.LifebarName = unquote(value)
 			case "author":
-				info.Author = value
+				info.Author = unquote(value)
 			case "mugenversion":
-				info.MugenVersion = value
+				info.MugenVersion = unquote(value)
 			case "ikemenversion":
-				info.IkemenVersion = value
+				info.IkemenVersion = unquote(value)
+			case "pal.defaults":
+				info.PalDefaults = ikemen.ReadI32List(value)
 			case "localcoord":
 				readLocalCoord(&info, value)
 			}
+		case "palette keymap":
+			lowerKey := strings.ToLower(key)
+			if !firstOfKey(seenKeys, currentSection, lowerKey) || value == "" {
+				continue
+			}
+			if !slices.Contains(PaletteKeys[:], lowerKey) {
+				continue
+			}
+			if info.PalKeymap == nil {
+				info.PalKeymap = map[string]int{}
+			}
+			// A value whose first part is empty (",5") leaves ReadI32's 0.
+			info.PalKeymap[lowerKey], _ = ikemen.ReadI32(value)
 		case "files":
+			value = unquote(value)
 			if !stateFileKeyPattern.MatchString(key) && !firstOfKey(seenKeys, currentSection, key) {
 				continue
 			}
@@ -288,9 +301,9 @@ func stripComment(line string) string {
 }
 
 // parseKeyValueLine splits a "key = value" line on its first '=', trimming
-// whitespace from both sides, cutting the key at its first space and removing a matching pair of surrounding
-// double quotes from the value. ok is false if line has no '=' or an empty
-// key.
+// whitespace from both sides and cutting the key at its first space. The value
+// keeps its quotes: Ikemen GO takes them off a text (see unquote) and not off a
+// number. ok is false if line has no '=' or an empty key.
 func parseKeyValueLine(line string) (key, value string, ok bool) {
 	idx := strings.IndexByte(line, '=')
 	if idx == -1 {
@@ -305,8 +318,7 @@ func parseKeyValueLine(line string) (key, value string, ok bool) {
 	if i := strings.IndexAny(key, " \t"); i >= 0 {
 		key = key[:i]
 	}
-	value = unquote(strings.TrimSpace(line[idx+1:]))
-	return key, value, true
+	return key, strings.TrimSpace(line[idx+1:]), true
 }
 
 // unquote removes a matching pair of surrounding double quotes from s, if
@@ -318,19 +330,28 @@ func unquote(s string) string {
 	return s
 }
 
-// isParsedSection reports whether section is one of the sections Parse reads.
-func isParsedSection(section string) bool {
-	return section == "info" || section == "files" || section == "arcade"
-}
-
-// isRepeatedKnownSection reports whether section is an "info", "files" or
-// "arcade" section already seen, recording it otherwise. Ikemen GO reads only
-// the first of each (compiler.go:8580-8593, system.go:5642-5647).
-func isRepeatedKnownSection(seen map[string]bool, section string) bool {
-	if !isParsedSection(section) {
-		return false
+// openSection is the section a header line opens: "info", "files", "arcade" or
+// "palette keymap" for the first of each, recorded in seen, and "" for any
+// other line that starts with "[", whose lines are not read: another section, a
+// later one of the same name, or a header Ikemen GO gives no name to because it
+// does not end with "]". Ikemen GO reads only the first of each
+// (compiler.go:8580-8593, system.go:5573-5652 @ 54d4148a) and any [Palette ...]
+// whose text starts with "keymap" (system.go:5622-5623).
+func openSection(seen map[string]bool, line string) string {
+	name, rest := ikemen.SectionName(line)
+	switch name {
+	case "info", "files", "arcade":
+	case "palette ":
+		if !strings.HasPrefix(strings.ToLower(rest), "keymap") {
+			return ""
+		}
+		name = "palette keymap"
+	default:
+		return ""
 	}
-	repeated := seen[section]
-	seen[section] = true
-	return repeated
+	if seen[name] {
+		return ""
+	}
+	seen[name] = true
+	return name
 }

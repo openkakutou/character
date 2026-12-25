@@ -130,3 +130,29 @@ func TestSerializeCmd_NoEdits_NilVsEmptyDoNotCountAsEdited(t *testing.T) {
 		t.Fatalf("got:\n%q\nwant:\n%q", out, original)
 	}
 }
+
+// An editor that knows only the numbers types a time over a written 0 and
+// leaves zeroTime as it came.
+func TestSerializeCmd_TimeTypedOverAWrittenZero_IsSaved(t *testing.T) {
+	original := []byte("[Defaults]\ncommand.time = 0\n[Command]\nname = \"a\"\ncommand = a\ntime = 0]\nbuffer.time = 0\n")
+	file, err := ParseCmd(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file = jsonCopy(file)
+	saved, err := SerializeCmd(original, file)
+	if err != nil || string(saved) != string(original) {
+		t.Fatalf("unchanged: %q, %v; want the original", saved, err)
+	}
+	file.Defaults.Time = 20
+	file.Commands[0].Time = 8
+	file.Commands[0].BufferTime = 2
+	saved, err = SerializeCmd(original, file)
+	want := "[Defaults]\ncommand.time = 20\n[Command]\nname = \"a\"\ncommand = a\ntime = 8\nbuffer.time = 2\n"
+	if err != nil || string(saved) != want {
+		t.Fatalf("saved %q, %v; want %q", saved, err, want)
+	}
+	if !file.Commands[0].ZeroTime {
+		t.Error("the save changed the caller's commands")
+	}
+}

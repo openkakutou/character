@@ -19,16 +19,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/color"
+	"runtime/debug"
 	"syscall/js"
 
 	character "github.com/openkakutou/character"
 	"github.com/openkakutou/character/air"
 	"github.com/openkakutou/character/cmd"
 	guard "github.com/openkakutou/character/cmd/wasm/internal/guard"
+	"github.com/openkakutou/character/cmd/wasm/internal/sheets"
 	"github.com/openkakutou/character/cns"
 	"github.com/openkakutou/character/zss"
 	"github.com/openkakutou/sff"
 )
+
+// openSheets are the sheets openSff keeps.
+var openSheets sheets.Store
 
 func main() {
 	globalName := "OpenKakutouCharacter"
@@ -47,6 +52,9 @@ func main() {
 		"actionSpans":    js.FuncOf(actionSpans),
 		"interpolate":    js.FuncOf(interpolate),
 		"loadState":      js.FuncOf(loadState),
+		"loadStates":     js.FuncOf(loadStates),
+		"openSff":        js.FuncOf(openSff),
+		"closeSff":       js.FuncOf(closeSff),
 	}))
 
 	// Registering js.FuncOf callbacks does not keep the Go runtime alive on
@@ -58,7 +66,8 @@ func main() {
 // load is
 // OpenKakutouCharacter.load(defBytes, airBytes, sffBytes, cnsBytes[, sndBytes[, cmdBytes[, stateFiles[, movelistFiles]]]])
 // as seen from JS: each argument is a Uint8Array (or any JS value
-// js.CopyBytesToGo accepts), holding that file's raw bytes. sndBytes is
+// js.CopyBytesToGo accepts), holding that file's raw bytes; sffBytes can be a
+// handle of openSff instead. sndBytes is
 // optional — omitting it, or passing null/undefined, means "no sound data",
 // exactly like an empty SoundFile (see .vibe/decisions/029) — so existing
 // callers built against the previous 4-argument contract keep working
@@ -96,7 +105,7 @@ func load(this js.Value, args []js.Value) any {
 		if err != nil {
 			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: airBytes: %w", err))
 		}
-		sffBytes, err := bytesFromJS(args[2])
+		sffBytes, err := sheetFromJS(args[2])
 		if err != nil {
 			return result(nil, fmt.Errorf("OpenKakutouCharacter.load: sffBytes: %w", err))
 		}
@@ -362,6 +371,93 @@ func loadState(this js.Value, args []js.Value) any {
 	})
 }
 
+// loadStates is OpenKakutouCharacter.loadStates(defBytes, cnsBytes, cmdBytes, stateFiles[, options]): the states of a
+// character's files with their controllers, without its animations, sprites and sounds. The arguments are those of load
+// (cmdBytes and stateFiles can be null). It returns { states, error }: states is a JSON string of an object holding the
+// fields stateDefs, commands, commandError, scripts, states and stateErrors of load's character, to put on it. With
+// options { light: true } a controller holds triggers and triggerNumbers in place of triggers, triggerAll,
+// triggerGroups and triggerLines (see character.CharacterStates.JSON).
+func loadStates(this js.Value, args []js.Value) any {
+	failed := func(err error) any { return map[string]any{"states": nil, "error": err.Error()} }
+	return guard.Recover("loadStates", failed, func() any {
+		if len(args) < 4 {
+			return failed(fmt.Errorf("OpenKakutouCharacter.loadStates: expected at least 4 arguments (defBytes, cnsBytes, cmdBytes, stateFiles[, options]), got %d", len(args)))
+		}
+		defBytes, err := bytesFromJS(args[0])
+		if err != nil {
+			return failed(fmt.Errorf("OpenKakutouCharacter.loadStates: defBytes: %w", err))
+		}
+		cnsBytes, err := bytesFromJS(args[1])
+		if err != nil {
+			return failed(fmt.Errorf("OpenKakutouCharacter.loadStates: cnsBytes: %w", err))
+		}
+		var cmdBytes []byte
+		if !args[2].IsNull() && !args[2].IsUndefined() {
+			cmdBytes, err = bytesFromJS(args[2])
+			if err != nil {
+				return failed(fmt.Errorf("OpenKakutouCharacter.loadStates: cmdBytes: %w", err))
+			}
+		}
+		var stateFiles map[string][]byte
+		if !args[3].IsNull() && !args[3].IsUndefined() {
+			stateFiles, err = filesFromJS(args[3])
+			if err != nil {
+				return failed(fmt.Errorf("OpenKakutouCharacter.loadStates: stateFiles: %w", err))
+			}
+		}
+		// The call makes many small objects that all live to its end: with the
+		// usual rhythm a third of its time is garbage collection that frees
+		// nothing (.vibe/decisions/048).
+		defer debug.SetGCPercent(debug.SetGCPercent(400))
+		states, err := character.LoadStates(defBytes, cnsBytes, cmdBytes, stateFiles)
+		if err != nil {
+			return failed(err)
+		}
+		light := len(args) >= 5 && args[4].Type() == js.TypeObject && args[4].Get("light").Truthy()
+		data, err := states.JSON(light)
+		if err != nil {
+			return failed(fmt.Errorf("OpenKakutouCharacter.loadStates: encoding result as JSON: %w", err))
+		}
+		return map[string]any{"states": string(data), "error": nil}
+	})
+}
+
+// openSff is OpenKakutouCharacter.openSff(sffBytes): it copies a sheet into the module once and returns
+// { sheet, error }, sheet being a number that load and resolveSprites take in place of the bytes until closeSff(sheet).
+func openSff(this js.Value, args []js.Value) any {
+	failed := func(err error) any { return map[string]any{"sheet": nil, "error": err.Error()} }
+	return guard.Recover("openSff", failed, func() any {
+		if len(args) != 1 {
+			return failed(fmt.Errorf("OpenKakutouCharacter.openSff: expected 1 argument (sffBytes), got %d", len(args)))
+		}
+		data, err := bytesFromJS(args[0])
+		if err != nil {
+			return failed(fmt.Errorf("OpenKakutouCharacter.openSff: sffBytes: %w", err))
+		}
+		return map[string]any{"sheet": openSheets.Open(data), "error": nil}
+	})
+}
+
+// closeSff is OpenKakutouCharacter.closeSff(sheet): it lets the sheet of openSff go. It returns { closed, error }:
+// closed is false when no open sheet has that handle.
+func closeSff(this js.Value, args []js.Value) any {
+	failed := func(err error) any { return map[string]any{"closed": false, "error": err.Error()} }
+	return guard.Recover("closeSff", failed, func() any {
+		if len(args) != 1 || args[0].Type() != js.TypeNumber {
+			return failed(fmt.Errorf("OpenKakutouCharacter.closeSff: expected 1 argument (sheet, a number openSff gave)"))
+		}
+		return map[string]any{"closed": openSheets.Close(args[0].Int()), "error": nil}
+	})
+}
+
+// sheetFromJS is the bytes of a sheet given as a handle of openSff or as a byte array.
+func sheetFromJS(v js.Value) ([]byte, error) {
+	if v.Type() == js.TypeNumber {
+		return openSheets.Get(v.Int())
+	}
+	return bytesFromJS(v)
+}
+
 // interpolate is OpenKakutouCharacter.interpolate(animationJSON, element, ticks): animationJSON is the JSON string of
 // one air.Animation (as load gives it), element the index of the drawn frame, ticks the ticks spent in it. It returns
 // { interpolation, error }: interpolation is { offsetX, offsetY, scaleX, scaleY, angle, blended, srcAlpha, dstAlpha },
@@ -394,7 +490,8 @@ func stateSpansResult(spans any, err error) map[string]any {
 // resolveSprites is
 // OpenKakutouCharacter.resolveSprites(sffBytes, requests, overrideBytes) as
 // seen from JS: sffBytes is a Uint8Array holding a .sff file's raw bytes
-// (transferred once for the whole call, not once per sprite); requests is
+// (transferred once for the whole call, not once per sprite) or a handle of
+// openSff, which transfers nothing; requests is
 // an array of [group, image] number pairs; overrideBytes is an optional
 // Uint8Array holding an external .act palette file — undefined or null
 // means "use each sprite's own palette", any other value (including an
@@ -412,7 +509,7 @@ func resolveSprites(this js.Value, args []js.Value) any {
 			return []any{spriteResult(nil, 0, 0, fmt.Errorf("OpenKakutouCharacter.resolveSprites: expected 3 arguments (sffBytes, requests, overrideBytes), got %d", len(args)))}
 		}
 
-		sffBytes, err := bytesFromJS(args[0])
+		sffBytes, err := sheetFromJS(args[0])
 		if err != nil {
 			return []any{spriteResult(nil, 0, 0, fmt.Errorf("OpenKakutouCharacter.resolveSprites: sffBytes: %w", err))}
 		}

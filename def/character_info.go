@@ -24,8 +24,29 @@ package def
 type CharacterInfo struct {
 	// Name is the character's display name (.def [Info] "name").
 	Name string `json:"name"`
-	// Author is the character's author/creator (.def [Info] "author").
+	// DisplayName and LifebarName are .def [Info] "displayname" and
+	// "lifebarname", "" when absent or empty. Ikemen GO shows DisplayName on the
+	// select screen, else Name, and LifebarName on the lifebar, else the name of
+	// the select screen (src/system.go:5582-5587).
+	DisplayName string `json:"displayName,omitempty"`
+	LifebarName string `json:"lifebarName,omitempty"`
+	// Author is the character's author/creator (.def [Info] "author"). As in
+	// Ikemen GO a ";" ends the value even between quotes, and the opening quote
+	// then stays: author = "A ; B" is "A with its quote.
 	Author string `json:"author"`
+	// PalDefaults is .def [Info] "pal.defaults", the palettes the character
+	// takes first when the player chose none, in the order written and as Ikemen
+	// GO reads them (readI32CsvForStage, src/common.go:1211-1223): text is 0, an
+	// empty part is left out and the list stops after a part that holds a space.
+	// The numbers are not checked: 0 or a palette the character does not have is
+	// possible.
+	PalDefaults []int `json:"palDefaults"`
+	// PalKeymap is the first .def [Palette Keymap]: the palette each button
+	// gives, by key (see PaletteKeys). A key the section leaves out, or leaves
+	// empty, has no entry: Ikemen GO then gives the button its own number. The
+	// numbers are as read (text is 0); a match plays one that is no palette as
+	// palette 1 (src/char.go:4302-4306).
+	PalKeymap map[string]int `json:"palKeymap"`
 	// MugenVersion and IkemenVersion are the .def [Info] "mugenversion" and
 	// "ikemenversion" as written ("" when absent); an engine reads them to
 	// choose MUGEN or Ikemen GO behaviours.
@@ -91,6 +112,11 @@ type CharacterInfo struct {
 	IntroStoryboard  string `json:"introStoryboard,omitempty"`
 	EndingStoryboard string `json:"endingStoryboard,omitempty"`
 }
+
+// PaletteKeys are the keys of [Palette Keymap] in the order of the buttons they
+// stand for: a, b, c, x, y and z, then the same with start held
+// (src/system.go:5631-5632 @ 54d4148a).
+var PaletteKeys = [12]string{"a", "b", "c", "x", "y", "z", "a2", "b2", "c2", "x2", "y2", "z2"}
 
 // MovelistRef is one move list declaration of a .def [Files] section: the
 // key as written, the index it stands for and the file path as written.

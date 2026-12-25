@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/openkakutou/character/air"
-	"github.com/openkakutou/character/cmd"
 	"github.com/openkakutou/character/cns"
 	"github.com/openkakutou/character/def"
 	"github.com/openkakutou/sff"
@@ -86,9 +85,9 @@ func LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte
 		}
 	}
 
-	stateDefs, err := cns.Parse(bytes.NewReader(cnsBytes))
+	states, err := readStates(info, cnsBytes, cmdBytes, stateFiles)
 	if err != nil {
-		return nil, fmt.Errorf("character: parsing combat logic bytes: %w", err)
+		return nil, err
 	}
 
 	normalizedMovelists := make(map[string][]byte, len(movelistFiles))
@@ -111,32 +110,10 @@ func LoadBytes(defBytes, airBytes, sffBytes, cnsBytes, sndBytes, cmdBytes []byte
 		}
 	}
 
-	var commands cmd.CommandFile
-	var commandErr string
-	if len(cmdBytes) > 0 {
-		var perr error
-		commands, perr = ParseCmd(cmdBytes)
-		if perr != nil {
-			commands, commandErr = cmd.CommandFile{}, perr.Error()
-		}
-	}
-
-	normalized := make(map[string][]byte, len(stateFiles))
-	for name, data := range stateFiles {
-		normalized[normalizeFileKey(name)] = data
-	}
-	scripts, states, stateErrs := resolveStateFiles(info, commands, func(entry string) ([]byte, error) {
-		data, ok := normalized[normalizeFileKey(entry)]
-		if !ok {
-			return nil, fmt.Errorf("not supplied: %w", fs.ErrNotExist)
-		}
-		return data, nil
-	})
-
 	c := characterOf(info)
-	c.Scripts, c.States, c.StateErrors = scripts, states, stateErrs
-	c.Animations, c.Sprites, c.StateDefs, c.Sounds = animations, sprites, stateDefs, sounds
-	c.Commands, c.CommandError, c.Movelists = commands, commandErr, movelists
+	c.Scripts, c.States, c.StateErrors = states.Scripts, states.States, states.StateErrors
+	c.StateDefs, c.Commands, c.CommandError = states.StateDefs, states.Commands, states.CommandError
+	c.Animations, c.Sprites, c.Sounds, c.Movelists = animations, sprites, sounds, movelists
 	normalizeForJSON(c)
 	return c, nil
 }
@@ -181,6 +158,12 @@ func normalizeForJSON(c *Character) {
 	}
 	if c.Palettes == nil {
 		c.Palettes = []string{}
+	}
+	if c.PalDefaults == nil {
+		c.PalDefaults = []int{}
+	}
+	if c.PalKeymap == nil {
+		c.PalKeymap = map[string]int{}
 	}
 
 	c.Commands = normalizeCommandFileForJSON(c.Commands)

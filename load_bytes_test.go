@@ -285,12 +285,15 @@ name = Bare Character
 	}
 }
 
-func TestLoadBytes_MalformedDefBytes_ReturnsError(t *testing.T) {
+func TestLoadBytes_BrokenSectionHeaderInTheDef_LoadsTheRest(t *testing.T) {
 	_, airBytes, sffBytes, cnsBytes := fixtureCharacterBytes(t)
 
-	_, err := LoadBytes([]byte("[Info\nname=Test\n"), airBytes, sffBytes, cnsBytes, nil, nil, nil, nil)
-	if err == nil {
-		t.Fatal("expected an error for malformed .def bytes, got nil")
+	c, err := LoadBytes([]byte("[Info]\nname=Test\n[State -1\nname=Lost\n"), airBytes, sffBytes, cnsBytes, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Name != "Test" || len(c.Animations) == 0 {
+		t.Errorf("name %q, %d animations; want Test and the animations", c.Name, len(c.Animations))
 	}
 }
 

@@ -1,7 +1,9 @@
 package textbom
 
 import (
+	"bufio"
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -65,14 +67,31 @@ func TestLinesReadsALineLongerThan64KiB(t *testing.T) {
 	for scanner.Scan() {
 		got = append(got, scanner.Text())
 	}
-	if scanner.Err() != nil || len(got) != 3 || got[0] != "a" || got[1] != long || got[2] != "b" {
-		t.Errorf("lines = %d, err = %v; want a, the 3 MiB line, b", len(got), scanner.Err())
+	if len(got) != 3 || got[0] != "a" || got[1] != long || got[2] != "b" {
+		t.Errorf("lines = %d; want a, the 3 MiB line, b", len(got))
 	}
 }
 
 func TestLinesReadsEmptyText(t *testing.T) {
 	scanner := Lines(nil)
-	if scanner.Scan() || scanner.Err() != nil {
-		t.Errorf("empty text gave a line or an error: %v", scanner.Err())
+	if scanner.Scan() {
+		t.Error("empty text gave a line")
+	}
+}
+
+func TestLines_GivesTheLinesBufioGives(t *testing.T) {
+	for _, text := range []string{"", "\n", "a", "a\n", "a\r\nb", "\r", "a\r", "a\r\r\n\n b\n\n", "\n\na\rb\n"} {
+		var want, got []string
+		scanner := bufio.NewScanner(strings.NewReader(text))
+		for scanner.Scan() {
+			want = append(want, scanner.Text())
+		}
+		lines := Lines([]byte(text))
+		for lines.Scan() {
+			got = append(got, lines.Text())
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("Lines(%q) = %q; want %q", text, got, want)
+		}
 	}
 }

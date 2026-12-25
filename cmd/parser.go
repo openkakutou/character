@@ -6,10 +6,10 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 
 	"github.com/openkakutou/character/cns"
+	"github.com/openkakutou/character/internal/ikemen"
 	"github.com/openkakutou/character/internal/textbom"
 )
 
@@ -29,13 +29,12 @@ import (
 //
 // "command.time" and "command.buffer.time" in "[Defaults]", "time" and
 // "buffer.time" in a command (matched case-insensitively) set the numeric
-// Time/BufferTime fields; a
-// value that doesn't parse as a literal integer is ignored, leaving the
-// field at zero, since this package has no expression grammar for these
-// fields (unlike cns.StateDef's HeaderExprs escape hatch — real .cmd files
-// don't appear to need one for these two fields). "name"/"command" set a
-// Command's Name/Input; Input is stored verbatim and unevaluated, including
-// any MUGEN/Ikemen input-sequence modifiers ("~", "$", "/", "+"). Every
+// Time/BufferTime fields, read as Ikemen GO's ReadI32 and Atoi (common.go:
+// 191-225, 1102-1116): "12f" is 12, any other text is 0, an empty value is
+// none, and a 0 that the file writes sets ZeroTime/ZeroBufferTime. "name" and
+// "command" set a Command's Name/Input; Input is stored verbatim and
+// unevaluated, including any MUGEN/Ikemen input-sequence modifiers ("~", "$",
+// "/", "+"). Every
 // "[Remap]" key/value pair becomes a lowercase-keyed Remap entry.
 //
 // A bracket line missing its closing "]" is skipped with its lines, and ends
@@ -157,19 +156,13 @@ func parseSections(source []byte) CommandFile {
 		}
 
 		if strings.HasPrefix(line, "[") {
-			if !strings.HasSuffix(line, "]") {
-				// Ikemen GO's SectionName gives no name to a line that does
-				// not end with "]": it ends the section before it and is
-				// skipped with its lines, whichever section it tried to open
-				// (common.go:862-881, 1054-1069). A "[State ...]" header is
-				// left for cns.Parse, which skips it too.
-				currentSection = ""
-				currentCommand = nil
-				continue
-			}
-
+			// Ikemen GO's SectionName gives no name to a line that does not
+			// end with "]": it ends the section before it and is skipped with
+			// its lines, whichever section it tried to open (common.go:862-881,
+			// 1054-1069). A "[State ...]" header is left for cns.Parse, which
+			// skips it too.
 			seenKeys = map[string]bool{}
-			currentSection = readSection(line[1 : len(line)-1])
+			currentSection = readSection(line)
 			currentCommand = nil
 			switch currentSection {
 			case "remap", "defaults":
@@ -207,7 +200,7 @@ func parseSections(source []byte) CommandFile {
 			if file.Remap == nil {
 				file.Remap = make(map[string]string)
 			}
-			file.Remap[strings.ToLower(key)] = value
+			file.Remap[strings.ToLower(key)] = unquote(value)
 		case "defaults":
 			applyDefaultsField(&file.Defaults, key, value)
 		case "command":
@@ -219,51 +212,46 @@ func parseSections(source []byte) CommandFile {
 }
 
 // applyDefaultsField applies a single key=value line to a CommandDefaults
-// being built. An unrecognized key is ignored, as is a recognized key whose
-// value doesn't parse as a literal integer.
+// being built. An unrecognized key is ignored.
 func applyDefaultsField(d *CommandDefaults, key, value string) {
 	switch normalizeCommandKey(key) {
 	case "command.time":
-		if n, err := strconv.Atoi(value); err == nil {
-			d.Time = n
-		}
+		n, given := ikemen.ReadI32(value)
+		d.Time = n
+		d.ZeroTime = given && n == 0
 	case "command.buffer.time":
-		if n, err := strconv.Atoi(value); err == nil {
-			d.BufferTime = n
-		}
+		n, _ := ikemen.ReadI32(value)
+		d.BufferTime = n
 	}
 }
 
 // applyCommandField applies a single key=value line to a Command being
-// built. An unrecognized key is ignored, as is a recognized numeric key
-// whose value doesn't parse as a literal integer.
+// built. An unrecognized key is ignored.
 func applyCommandField(c *Command, key, value string) {
 	switch normalizeCommandKey(key) {
 	case "name":
-		c.Name = value
+		c.Name = unquote(value)
 	case "command":
-		c.Input = value
+		c.Input = unquote(value)
 	case "time":
-		if n, err := strconv.Atoi(value); err == nil {
-			c.Time = n
-		}
+		n, given := ikemen.ReadI32(value)
+		c.Time = n
+		c.ZeroTime = given && n == 0
 	case "buffer.time":
-		if n, err := strconv.Atoi(value); err == nil {
-			c.BufferTime = n
-		}
+		// Any value sets it, even one whose first part is empty (",5"):
+		// ReadI32 then leaves the 0 it reads into (compiler.go:8744-8747).
+		n, _ := ikemen.ReadI32(value)
+		c.BufferTime = n
+		c.ZeroBufferTime = value != "" && n == 0
 	}
 }
 
-// readSection returns "remap", "defaults" or "command" for a section header's
-// inner text, as Ikemen GO names sections (SectionName, common.go:862-881: the
-// text up to and including its first space, lower-cased) and picks the ones it
-// reads (compiler.go:8654-8713: "remap", "defaults", and any name starting
-// with "command"), or "" for any other section.
-func readSection(header string) string {
-	name := strings.ToLower(header)
-	if i := strings.IndexByte(name, ' '); i >= 0 {
-		name = name[:i+1]
-	}
+// readSection returns "remap", "defaults" or "command" for a section header
+// line, named as Ikemen GO names sections and picked as it picks the ones it
+// reads (compiler.go:8654-8713: "remap", "defaults", and any name starting with
+// "command"), or "" for any other section and for a broken header.
+func readSection(line string) string {
+	name, _ := ikemen.SectionName(line)
 	switch {
 	case name == "remap", name == "defaults":
 		return name
@@ -291,9 +279,9 @@ func stripComment(line string) string {
 }
 
 // parseKeyValueLine splits a "key = value" line on its first '=', trimming
-// whitespace from both sides, cutting the key at its first space and removing a matching pair of surrounding
-// double quotes from the value. ok is false if line has no '=' or an empty
-// key.
+// whitespace from both sides and cutting the key at its first space. The value
+// keeps its quotes: Ikemen GO takes them off a text (see unquote) and not off a
+// number. ok is false if line has no '=' or an empty key.
 func parseKeyValueLine(line string) (key, value string, ok bool) {
 	idx := strings.IndexByte(line, '=')
 	if idx == -1 {
@@ -308,8 +296,7 @@ func parseKeyValueLine(line string) (key, value string, ok bool) {
 	if i := strings.IndexAny(key, " \t"); i >= 0 {
 		key = key[:i]
 	}
-	value = unquote(strings.TrimSpace(line[idx+1:]))
-	return key, value, true
+	return key, strings.TrimSpace(line[idx+1:]), true
 }
 
 // unquote removes a matching pair of surrounding double quotes from s, if

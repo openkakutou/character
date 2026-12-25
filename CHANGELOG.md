@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-25
+
+### Added
+- `def.CharacterInfo` and `Character` give `DisplayName`, `LifebarName`, `PalDefaults` (`pal.defaults`, read as Ikemen GO's list) and `PalKeymap` (the keys the first `[Palette Keymap]` writes; `def.PaletteKeys` is their order), and the saves write them. On the wire: `displayName`, `lifebarName`, `palDefaults`, `palKeymap`.
+- `cmd.Command` and `cmd.CommandDefaults` tell a time written as 0 from no time: `ZeroTime`, and `ZeroBufferTime` for a command's `buffer.time` (`zeroTime`, `zeroBufferTime`, only sent when true). docs/api.md says how `engine` and `game` drop their second readings of these files with this.
+- `loadStates(def, cns, cmd, stateFiles[, { light: true }])` (Go: `LoadStates`, `CharacterStates.JSON`) gives every state of a character's files with its controllers, without reading the animations, the sprites and the sounds: the fields `stateDefs`, `commands`, `scripts` and `states` of `load`, to put on a character loaded with `{ controllers: false }`. `light` gives each trigger line once (`triggers` and `triggerNumbers`) where a controller has it three times. In Node, warm, call and `JSON.parse`, CPU: Kung Fu Man 117 ms and 0.48 MB for a second `load`, 46 ms and 0.22 MB for the light states; Link 332 ms and 1.58 MB, 125 ms and 0.59 MB; Dizzy 477 ms and 3.42 MB, 275 ms and 1.23 MB.
+- `openSff(bytes)` keeps a sheet in the module and gives a handle that `load` and `resolveSprites` take in place of the bytes; `closeSff(sheet)` frees it. One sprite of Dizzy (29 MB sheet): 15 ms of CPU with the bytes, 4 ms with the handle.
+
+### Changed
+- Clearing the default time of a `.cmd` (`Defaults.Time = 0`) takes its line out instead of writing `command.time = 0`, which Ikemen GO reads as a window in which only a command of one step completes; `Serialize` no longer writes it either.
+
+### Fixed
+- The times of a `.cmd` are read as Ikemen GO reads them: `time = 0]` is 0, `12f` is 12, any other text (quotes included) is 0, and the number is clamped. They were ignored, and the command took the default 15 ticks (`cpu7` of `cvs2_honda.cmd`, `cvs2_bison.cmd`, `cvs2_zangief.cmd` and `cvs2_nool.cmd`, `ROBO-KY_MK-II.cmd`, `JOJO.cmd`, `joseph.cmd`, `mario.cmd`).
+- A `.def` with a section header that does not close is loaded: the line is skipped with those under it, as in Ikemen GO. It was refused whole (`Parace_L'sia.def`).
+- A section of a `.def` or `.cmd` is named by the text up to its first `]` or space, as Ikemen GO names it: `[Info] x]` is `[Info]`, `[Info ]` is not. No file of the two collections has either.
+- A `localcoord` in quotes is read with them, as Ikemen GO does (`"640,480"` is 0 by 480).
+
 ## [0.42.0] - 2026-12-24
 
 ### Added
@@ -464,7 +481,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `.sff` v1 sprites can now have their actual decoded pixel data resolved through the same public API as their palette, so a caller can get a sprite's real image, not just its dimensions; validated against real, unmodified MUGEN/Ikemen character files rather than only hand-built test data, which surfaced and fixed two long-standing decoding inaccuracies for real files — a sprite whose stored "linked sprite" reference points at itself or a later sprite now correctly falls back to its own image instead of misreading unrelated data, and a sprite's own color palette is now located correctly for every real file layout, not just the common case; a sprite with a corrupted or nonsensical declared size now falls back to a blank placeholder image instead of risking a crash
 - A character (name, animations, sprites, combat logic) can now be loaded directly in a web browser, no local Go installation required: tagging a new release automatically publishes a downloadable WebAssembly build of the library alongside the small glue file it needs to run
 
-[Unreleased]: https://github.com/openkakutou/character/compare/v0.42.0...HEAD
+[Unreleased]: https://github.com/openkakutou/character/compare/v0.43.0...HEAD
+[0.43.0]: https://github.com/openkakutou/character/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/openkakutou/character/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/openkakutou/character/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/openkakutou/character/compare/v0.39.0...v0.40.0

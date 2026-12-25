@@ -1,6 +1,7 @@
 package character
 
 import (
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -68,10 +69,23 @@ func TestOverlayDefInfo_EmptyOriginalStartsFromZeroValue(t *testing.T) {
 	}
 }
 
-func TestOverlayDefInfo_MalformedOriginalReturnsError(t *testing.T) {
-	_, err := OverlayDefInfo([]byte("[Info\nname = x\n"), []byte(`{}`))
-	if err == nil || !strings.Contains(err.Error(), "original") {
-		t.Errorf("error = %v, want one naming the original", err)
+func TestOverlayDefInfo_PaletteKeymap_IsKeptWhenAbsentAndReplacedWhenSent(t *testing.T) {
+	original := []byte("[Palette Keymap]\na = 2\nb = 3\n")
+	for _, c := range []struct {
+		edited string
+		want   map[string]int
+	}{
+		{`{}`, map[string]int{"a": 2, "b": 3}},
+		{`{"palKeymap":{"a":5}}`, map[string]int{"a": 5}},
+		{`{"palKeymap":{}}`, map[string]int{}},
+	} {
+		info, err := OverlayDefInfo(original, []byte(c.edited))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(info.PalKeymap, c.want) {
+			t.Errorf("%s: keymap %v; want %v", c.edited, info.PalKeymap, c.want)
+		}
 	}
 }
 

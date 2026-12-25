@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/openkakutou/character/cns"
@@ -37,13 +38,14 @@ import (
 //     [Statedef]/[State] section, or at end of file when there is none.
 //   - [Defaults]: command.time / command.buffer.time (any key casing) are
 //     patched in place; a newly needed key is appended after the last key
-//     line (time first); a missing section is created before the first
+//     line (time first); a time that is no longer set (0 without ZeroTime)
+//     deletes its line; a missing section is created before the first
 //     [Command]/[Statedef]/[State] section, or at end of file.
 //   - [Command] (any section whose name starts with "command"): commands are aligned by longest common subsequence on full
 //     Command equality; unmatched runs are paired positionally as
 //     modifications: only the name/command/time/buffer.time lines that
-//     changed are patched, a zero
-//     time/buffer.time deletes its line (zero means "not set"), a newly
+//     changed are patched, a zero time/buffer.time without its
+//     ZeroTime/ZeroBufferTime deletes its line ("not set"), a newly
 //     needed key is appended after the section's last key line (name,
 //     command, time, buffer.time order). A surplus edited command is inserted,
 //     as Serialize writes it, right after the section of the nearest
@@ -127,15 +129,13 @@ func indexText(src []byte) *textIndex {
 		}
 		line := stripComment(ix.lines[h])
 		s := section{kind: kindOther, trivia: trivia(h), header: h, end: end, keys: map[string][]int{}, lastKV: h}
-		if strings.HasSuffix(line, "]") {
-			switch readSection(line[1 : len(line)-1]) {
-			case "remap":
-				s.kind = kindRemap
-			case "defaults":
-				s.kind = kindDefaults
-			case "command":
-				s.kind = kindCommand
-			}
+		switch readSection(line) {
+		case "remap":
+			s.kind = kindRemap
+		case "defaults":
+			s.kind = kindDefaults
+		case "command":
+			s.kind = kindCommand
 		}
 		if s.kind == kindRemap || s.kind == kindDefaults {
 			// A repeated [Remap] or [Defaults] is not read: Parse skips it.
@@ -266,22 +266,33 @@ func (p *editPlan) editDefaults(base, edited CommandDefaults) error {
 		p.insertSection(p.ix.firstSection(kindCommand, kindState), text)
 		return nil
 	}
-	fields := []struct {
-		old, val int
-		name     string
-	}{
-		{base.Time, edited.Time, "command.time"},
-		{base.BufferTime, edited.BufferTime, "command.buffer.time"},
-	}
-	for _, f := range fields {
-		if f.old == f.val {
-			continue
-		}
-		if !p.setKey(defaults, fmt.Sprint(f.val), f.name) {
-			p.Insert(defaults.lastKV+1, p.Gen(fmt.Sprintf("%s = %d\n", f.name, f.val)))
-		}
-	}
+	p.editNumber(defaults, "command.time", numberText(base.Time, base.ZeroTime), numberText(edited.Time, edited.ZeroTime))
+	p.editNumber(defaults, "command.buffer.time", numberText(base.BufferTime, false), numberText(edited.BufferTime, false))
 	return nil
+}
+
+// numberText is the text a number of the model is written as: "" for a 0 that
+// is no value, which has no line.
+func numberText(n int, writtenZero bool) string {
+	if n == 0 && !writtenZero {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+// editNumber brings the line of a number from old to val, both as numberText
+// gives them: patched, added after the section's last key line, or deleted.
+func (p *editPlan) editNumber(s section, name, old, val string) {
+	if old == val {
+		return
+	}
+	if val == "" {
+		p.deleteKey(s, name)
+		return
+	}
+	if !p.setKey(s, val, name) {
+		p.Insert(s.lastKV+1, p.Gen(name+" = "+val+"\n"))
+	}
 }
 
 func (p *editPlan) editCommand(s section, b, e Command) {
@@ -295,22 +306,8 @@ func (p *editPlan) editCommand(s section, b, e Command) {
 			p.Insert(s.lastKV+1, p.Gen("command = "+e.Input+"\n"))
 		}
 	}
-	numeric := []struct {
-		old, val int
-		name     string
-	}{
-		{b.Time, e.Time, "time"},
-		{b.BufferTime, e.BufferTime, "buffer.time"},
-	}
-	for _, f := range numeric {
-		switch {
-		case f.old == f.val:
-		case f.val == 0:
-			p.deleteKey(s, f.name)
-		case !p.setKey(s, fmt.Sprint(f.val), f.name):
-			p.Insert(s.lastKV+1, p.Gen(fmt.Sprintf("%s = %d\n", f.name, f.val)))
-		}
-	}
+	p.editNumber(s, "time", numberText(b.Time, b.ZeroTime), numberText(e.Time, e.ZeroTime))
+	p.editNumber(s, "buffer.time", numberText(b.BufferTime, b.ZeroBufferTime), numberText(e.BufferTime, e.ZeroBufferTime))
 }
 
 func (p *editPlan) editCommands(base, edited []Command) error {

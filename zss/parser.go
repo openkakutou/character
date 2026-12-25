@@ -3,7 +3,6 @@
 package zss
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"regexp"
@@ -140,7 +139,7 @@ func Parse(r io.Reader) (Script, error) {
 // Each line goes through headerLineText first, so a "#" comment never ends
 // or feeds the header (item 081). Returns an error if the input ends before
 // a closing "]" is found.
-func readHeaderText(scanner *bufio.Scanner, first string, lineNumber *int) (string, error) {
+func readHeaderText(scanner *textbom.LineReader, first string, lineNumber *int) (string, error) {
 	// the pieces are joined once at the end: a header that never closes would otherwise
 	// copy the whole text again for each line of the rest of the file
 	piece := headerLineText(first)

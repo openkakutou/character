@@ -213,14 +213,17 @@ globalThis.OpenKakutouCharacter.saveZss(originalZssBytes, editedScriptJSON)
   format — edited or not.
   - `saveDef`'s model matches `load`'s own `CharacterInfo` shape (`name`,
     `author`, `spriteFile`, `animationFile`, `soundFile`, `commandFile`,
-    `constantsFile`, `stateFiles`, `stateCommonFile`, `palettes`). The JSON is
+    `constantsFile`, `stateFiles`, `stateCommonFile`, `palettes`,
+    `displayName`, `lifebarName`, `palDefaults`, `palKeymap`). The JSON is
     applied on top of the info parsed from the original `.def`: a field
-    absent from the JSON keeps its original value, while an explicit `""` or
-    `[]` clears it. With an empty original the base is the zero value.
+    absent from the JSON keeps its original value, while an explicit `""`,
+    `[]` or `{}` clears it, and a sent `palKeymap` replaces the whole keymap. With an empty original the base is the zero value.
   - `saveAir`'s model matches the `animations` array `load` already
     returns; `saveCns`'s matches the `stateDefs` array.
   - `saveCmd`'s model is the `commands` object `load` returns (or the
-    `commandFile` from `loadCmd` above); `saveZss`'s model is one entry's
+    `commandFile` from `loadCmd` above). `zeroTime` and `zeroBufferTime`,
+    present only when true, say that a 0 is written in the file: send them back
+    as they came, or the line goes. `saveZss`'s model is one entry's
     `scripts[i].script` from `load`. Both start from a zero value for a brand
     new file. See [docs/api.md](api.md#character/zss) for the `.zss` shape.
 - **Return value**: always a plain object `{ bytes, error }`, exactly one
@@ -362,6 +365,42 @@ const { states, blocks, error } = OpenKakutouCharacter.loadState(fileBytes, 170,
   number (`states`, with their controllers) or, for a `.zss`, the blocks (`blocks`, with their bodies). It does not
   load the character again.
 - What it weighs is in decision 046.
+
+### Every state's controllers in one call
+
+```js
+const { states, error } = OpenKakutouCharacter.loadStates(defBytes, cnsBytes, cmdBytes, stateFiles, { light: true });
+Object.assign(character, JSON.parse(states)); // a character loaded with { controllers: false }
+```
+
+- `loadStates` reads the state files with their controllers and nothing else: no `.air`, `.sff` or `.snd`. The first four
+  arguments are those of `load` (`cmdBytes` and `stateFiles` can be `null`). `states` is a JSON string of an object with
+  the fields `stateDefs`, `commands` (whole: the commands and their `states`), `commandError`, `scripts`, `states` and
+  `stateErrors` that `load` gives for the same files, in the same shape and order.
+- With `{ light: true }` a controller is `{ type, triggers, triggerNumbers, parameters }`: `triggerNumbers[i]` says what the
+  line `triggers[i]` is, 0 for a `triggerall`, N for a `triggerN`, -1 for a name Ikemen GO does not read. The JSON is about
+  half. `triggerAll` is the lines numbered 0; `triggerGroups` is, for N from 1, the lines numbered N, up to the first N
+  that has none; `triggerLines` is not given. This shape is to show states: send `saveCns` and `saveCmd` the whole one.
+- For one state, `loadState` reads its file whole each time; for more than one, use `loadStates`.
+
+## Keeping a sheet in the module
+
+```js
+const { sheet, error } = OpenKakutouCharacter.openSff(sffBytes); // the one copy into the module
+const loaded = OpenKakutouCharacter.load(defBytes, airBytes, sheet, cnsBytes /* , ... */);
+const sprites = OpenKakutouCharacter.resolveSprites(sheet, [[0, 0]], null);
+OpenKakutouCharacter.closeSff(sheet); // { closed: true, error: null }
+```
+
+- `sheet` is a number that `load` and `resolveSprites` take in place of the bytes of the `.sff`. Bytes still work, copied at
+  each call. `saveSff` takes bytes only.
+- **The host frees it.** Nothing else does: call `closeSff(sheet)` when the character is closed or replaced, before opening
+  the next one, and also when `load` fails after `openSff`. A sheet left open stays in the module's memory (29 MB for
+  Dizzy) for the life of the page.
+- After `closeSff` the handle is refused ("no open sheet has the handle N") and never given again; a second `closeSff`
+  answers `closed: false`. The memory goes back to the module, which uses it for what it reads next; a WebAssembly memory
+  never gets smaller, so the browser shows the page at its highest size until it is reloaded.
+- What `load` and `resolveSprites` returned does not depend on the sheet and stays good after `closeSff`.
 
 ## Verifying a build
 

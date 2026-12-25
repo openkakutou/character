@@ -21,11 +21,9 @@ import (
 // sections (a separate, format-preserving concern — see Document) — it only
 // guarantees valid, readable output that Parse reads back into an
 // equivalent CommandFile. Remap is written sorted by key for deterministic
-// output, since Go map order carries no meaning Parse relies on. A
-// Command's Time/BufferTime is only written when non-zero: zero means "not
-// set, use CommandFile.Defaults" (see Command's own doc comment), so
-// writing an explicit zero would round-trip into a real override instead of
-// staying unset.
+// output, since Go map order carries no meaning Parse relies on. A time of 0 is
+// only written when its ZeroTime/ZeroBufferTime says so: without it, it means
+// "not set", and a written zero would be a window of its own.
 func Serialize(w io.Writer, file CommandFile) error {
 	if len(file.Remap) > 0 {
 		if err := writeRemapSection(w, file.Remap); err != nil {
@@ -76,11 +74,11 @@ func writeDefaultsSection(w io.Writer, d CommandDefaults) error {
 	if _, err := fmt.Fprintln(w, "[Defaults]"); err != nil {
 		return fmt.Errorf("cmd: writing [Defaults] header: %w", err)
 	}
-	if _, err := fmt.Fprintf(w, "command.time = %d\n", d.Time); err != nil {
-		return fmt.Errorf("cmd: writing command.time: %w", err)
+	if err := writeNumber(w, "command.time", numberText(d.Time, d.ZeroTime)); err != nil {
+		return err
 	}
-	if _, err := fmt.Fprintf(w, "command.buffer.time = %d\n", d.BufferTime); err != nil {
-		return fmt.Errorf("cmd: writing command.buffer.time: %w", err)
+	if err := writeNumber(w, "command.buffer.time", numberText(d.BufferTime, false)); err != nil {
+		return err
 	}
 	if _, err := fmt.Fprintln(w); err != nil {
 		return fmt.Errorf("cmd: writing Defaults section separator: %w", err)
@@ -98,18 +96,25 @@ func writeCommandSection(w io.Writer, c Command) error {
 	if _, err := fmt.Fprintf(w, "command = %s\n", c.Input); err != nil {
 		return fmt.Errorf("cmd: writing Command %q input: %w", c.Name, err)
 	}
-	if c.Time != 0 {
-		if _, err := fmt.Fprintf(w, "time = %d\n", c.Time); err != nil {
-			return fmt.Errorf("cmd: writing Command %q time: %w", c.Name, err)
-		}
+	if err := writeNumber(w, "time", numberText(c.Time, c.ZeroTime)); err != nil {
+		return fmt.Errorf("cmd: Command %q: %w", c.Name, err)
 	}
-	if c.BufferTime != 0 {
-		if _, err := fmt.Fprintf(w, "buffer.time = %d\n", c.BufferTime); err != nil {
-			return fmt.Errorf("cmd: writing Command %q buffer.time: %w", c.Name, err)
-		}
+	if err := writeNumber(w, "buffer.time", numberText(c.BufferTime, c.ZeroBufferTime)); err != nil {
+		return fmt.Errorf("cmd: Command %q: %w", c.Name, err)
 	}
 	if _, err := fmt.Fprintln(w); err != nil {
 		return fmt.Errorf("cmd: writing Command %q separator: %w", c.Name, err)
+	}
+	return nil
+}
+
+// writeNumber writes the line of a number, nothing for a text of "" (see numberText).
+func writeNumber(w io.Writer, key, text string) error {
+	if text == "" {
+		return nil
+	}
+	if _, err := fmt.Fprintf(w, "%s = %s\n", key, text); err != nil {
+		return fmt.Errorf("cmd: writing %s: %w", key, err)
 	}
 	return nil
 }

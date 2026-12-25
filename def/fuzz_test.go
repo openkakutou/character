@@ -47,6 +47,7 @@ func fuzzSeeds() [][]byte {
 var fuzzSeedFiles = []string{}
 
 var fuzzSmallSeeds = [][]byte{
+	[]byte("[Info]\ndisplayname = \"B\"\npal.defaults = 1, 2x\n[State -1\nname = x\n[Palette Keymap]\na = 0]\nz2 = 3\n"),
 	[]byte("[Info]\nname = \"A\"\nmugenversion = 1.1\n[Files]\nsprite = a.sff\nst = a.cns\nst1 = b.cns\npal1 = a.act\nmovelist = m.dat\n[Arcade]\nintro.storyboard = i.def\n"),
 	[]byte("\xEF\xBB\xBF[Info]\r\nname = \"\x82\xA0\"\r\n"),
 }

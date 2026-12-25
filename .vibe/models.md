@@ -4,7 +4,10 @@
 | Field | Type | Notes |
 |---|---|---|
 | Name | string | Character's display name (.def `[Info]` "name") |
+| DisplayName, LifebarName | string | .def `[Info]` "displayname" and "lifebarname", "" when absent |
 | Author | string | Character's author/creator (.def `[Info]` "author") |
+| PalDefaults | []int | .def `[Info]` "pal.defaults", as Ikemen GO's list |
+| PalKeymap | map[string]int | the keys the first `[Palette Keymap]` writes, in the order of `PaletteKeys` |
 | SpriteFile | string | Path to the .sff sprite sheet (.def `[Files]` "sprite") |
 | Model | string | Path to the 3D model `.glb` (.def `[Files]` "model", OpenKakutou 3D extension, item 070); recorded only, never opened. When set, `sprite` is optional |
 | AnimationFile | string | Path to the .air animation file (.def `[Files]` "anim") |
@@ -293,6 +296,7 @@ Defined in: `cmd/command.go`, `cmd/parser.go`, `cmd/serializer.go`
 | Field | Type | Notes |
 |---|---|---|
 | Time | int | Default input-recognition buffer window, in ticks (`.cmd` "command.time") |
+| ZeroTime | bool | the file writes a "command.time" that reads 0 (ADR 047) |
 | BufferTime | int | Default recognized-command duration, in ticks (`.cmd` "command.buffer.time") |
 
 `json:"..."`-tagged (`time`, `bufferTime`).
@@ -305,7 +309,8 @@ Defined in: `cmd/command.go`
 | Name | string | Identifies this command (`.cmd` "name"); referenced by a linked state controller's trigger, e.g. `command = "holdback"` |
 | Input | string | Raw, unevaluated MUGEN/Ikemen input-sequence expression (`.cmd` "command", e.g. `"~D, DF, F, a"`), stored verbatim rather than decomposed — mirrors `cns.Controller`'s own unevaluated Triggers/Parameters |
 | Time | int | Per-command override of CommandDefaults.Time; 0 means "not set" |
-| BufferTime | int | Per-command override of CommandDefaults.BufferTime; 0 means "not set" |
+| BufferTime | int | Per-command override of CommandDefaults.BufferTime; 0 means "not set" unless ZeroBufferTime |
+| ZeroTime, ZeroBufferTime | bool | the file writes a "time", a "buffer.time" that reads 0 (ADR 047) |
 
 `json:"..."`-tagged (`name`, `input`, `time`, `bufferTime`).
 

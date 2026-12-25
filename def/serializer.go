@@ -6,13 +6,14 @@ import (
 )
 
 // Serialize writes info to w as MUGEN/Ikemen GO .def text, emitting an
-// "[Info]" section followed by a "[Files]" section.
+// "[Info]" section, a "[Palette Keymap]" section when PalKeymap has entries,
+// then a "[Files]" section.
 //
 // This is a first-pass write path: it does not attempt a byte-exact
 // round-trip of any original file's formatting, comments, or unrecognized
 // sections (a separate, format-preserving concern — see Document) — it only
 // guarantees valid, readable output that Parse reads back into an
-// equivalent CharacterInfo. Name and Author are always quoted, matching
+// equivalent CharacterInfo. The names and Author are always quoted, matching
 // common .def convention; file references are written unquoted, matching
 // how Parse's own test fixtures write them. A field left at its zero value
 // (an empty string, or a nil/empty StateFiles/Palettes) is omitted from the
@@ -24,6 +25,9 @@ import (
 // this numbering always round-trips regardless of the exact key chosen.
 func Serialize(w io.Writer, info CharacterInfo) error {
 	if err := writeInfoSection(w, info); err != nil {
+		return err
+	}
+	if err := writeKeymapSection(w, info); err != nil {
 		return err
 	}
 	if err := writeFilesSection(w, info); err != nil {
@@ -59,6 +63,30 @@ func writeArcadeSection(w io.Writer, info CharacterInfo) error {
 	return nil
 }
 
+// writeKeymapSection writes the "[Palette Keymap]" section, only when the
+// character gives a button a palette.
+func writeKeymapSection(w io.Writer, info CharacterInfo) error {
+	if len(info.PalKeymap) == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintln(w, "[Palette Keymap]"); err != nil {
+		return fmt.Errorf("def: writing [Palette Keymap] header: %w", err)
+	}
+	for _, key := range PaletteKeys {
+		palette, written := info.PalKeymap[key]
+		if !written {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%s = %d\n", key, palette); err != nil {
+			return fmt.Errorf("def: writing %s: %w", key, err)
+		}
+	}
+	if _, err := fmt.Fprintln(w); err != nil {
+		return fmt.Errorf("def: writing section separator: %w", err)
+	}
+	return nil
+}
+
 func writeInfoSection(w io.Writer, info CharacterInfo) error {
 	if _, err := fmt.Fprintln(w, "[Info]"); err != nil {
 		return fmt.Errorf("def: writing [Info] header: %w", err)
@@ -68,12 +96,15 @@ func writeInfoSection(w io.Writer, info CharacterInfo) error {
 			return fmt.Errorf("def: writing name: %w", err)
 		}
 	}
-	if info.Author != "" {
-		if _, err := fmt.Fprintf(w, "author = %q\n", info.Author); err != nil {
-			return fmt.Errorf("def: writing author: %w", err)
+	for _, f := range []struct{ key, value string }{{"displayname", info.DisplayName}, {"lifebarname", info.LifebarName}, {"author", info.Author}} {
+		if f.value == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%s = %q\n", f.key, f.value); err != nil {
+			return fmt.Errorf("def: writing %s: %w", f.key, err)
 		}
 	}
-	for _, f := range []struct{ key, value string }{{"mugenversion", info.MugenVersion}, {"ikemenversion", info.IkemenVersion}} {
+	for _, f := range []struct{ key, value string }{{"mugenversion", info.MugenVersion}, {"ikemenversion", info.IkemenVersion}, {"pal.defaults", palDefaultsText(info)}} {
 		if f.value == "" {
 			continue
 		}

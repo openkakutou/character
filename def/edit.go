@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -18,7 +19,7 @@ type srcLine struct {
 	body, eol string
 }
 
-// sourceLayout records, for the recognized keys of [Info] and [Files], the
+// sourceLayout records, for the recognized keys of the sections Parse reads, the
 // index of the source line holding each one. Scalar keys map "section.key"
 // (lowercase) to every line carrying it, in source order (Parse takes the
 // value from the first); ignored maps the line of a stateFiles or palettes
@@ -75,19 +76,13 @@ func indexSource(source []byte) sourceLayout {
 			continue
 		}
 		if strings.HasPrefix(text, "[") {
-			if !strings.HasSuffix(text, "]") {
-				continue // Parse rejects this; ParseDocument never gets here.
-			}
-			section = strings.ToLower(strings.TrimSpace(text[1 : len(text)-1]))
-			if isRepeatedKnownSection(seenSections, section) {
-				section = "" // Parse ignores a later [Info]/[Files]; edits never touch it.
-			}
-			if section == "info" || section == "files" || section == "arcade" {
+			section = openSection(seenSections, text) // "" for what Parse ignores: edits never touch it
+			if section != "" {
 				l.sectionEnd[section] = n
 			}
 			continue
 		}
-		if section != "info" && section != "files" && section != "arcade" {
+		if section == "" {
 			continue
 		}
 		key, value, ok := parseKeyValueLine(text)
@@ -106,12 +101,8 @@ func indexSource(source []byte) sourceLayout {
 			firstLine[slotID] = n
 		}
 		switch {
-		case section == "arcade" && (lk == "intro.storyboard" || lk == "ending.storyboard"):
-			l.scalars[section+"."+lk] = append(l.scalars[section+"."+lk], n)
-		case section == "info" && (lk == "name" || lk == "author" || lk == "mugenversion" || lk == "ikemenversion"):
-			l.scalars[section+"."+lk] = append(l.scalars[section+"."+lk], n)
-		case section == "files" && scalarFileKeys[lk]:
-			l.scalars[section+"."+lk] = append(l.scalars[section+"."+lk], n)
+		case scalarKeys[slotID]:
+			l.scalars[slotID] = append(l.scalars[slotID], n)
 		case section == "files" && stateFileKeyPattern.MatchString(key):
 			number, _ := stateFileNumber(key, seenStateKeys)
 			sts = append(sts, entry{number, n})
@@ -121,7 +112,7 @@ func indexSource(source []byte) sourceLayout {
 			pals = append(pals, entry{number, n})
 			l.maxPaletteNumber = max(l.maxPaletteNumber, number)
 		default:
-			if ref, isMovelist := movelistRef(key, value); section == "files" && isMovelist {
+			if ref, isMovelist := movelistRef(key, unquote(value)); section == "files" && isMovelist {
 				moves = append(moves, moveEntry{ref, n})
 			}
 		}
@@ -142,43 +133,94 @@ func indexSource(source []byte) sourceLayout {
 	return l
 }
 
-var scalarFileKeys = map[string]bool{"sprite": true, "model": true, "anim": true, "sound": true, "cmd": true, "cns": true, "stcommon": true}
-
 func cloneInfo(i CharacterInfo) CharacterInfo {
 	i.StateFiles = append([]string(nil), i.StateFiles...)
 	i.Palettes = append([]string(nil), i.Palettes...)
 	i.Movelists = append([]MovelistRef(nil), i.Movelists...)
+	i.PalDefaults = slices.Clone(i.PalDefaults)
+	i.PalKeymap = maps.Clone(i.PalKeymap)
 	return i
 }
 
-// scalarField names one single-valued key and how to reach it in a CharacterInfo.
+// scalarField names one single-line key and the text a CharacterInfo gives it,
+// "" when the key has no line.
 type scalarField struct {
 	section, key string
-	get          func(*CharacterInfo) *string
+	kind         valueKind
+	get          func(CharacterInfo) string
 }
+
+// valueKind says how the value of a key is quoted.
+type valueKind int
+
+const (
+	plainValue  valueKind = iota // a new line has no quotes, a patched one keeps its own
+	quotedValue                  // a new line has quotes, a patched one keeps its own
+	numberValue                  // never between quotes, which Ikemen GO's Atoi reads as 0
+)
 
 // scalarFields is in Serialize's emission order, which fixes the order of
 // inserted lines.
-var scalarFields = []scalarField{
-	{"info", "name", func(i *CharacterInfo) *string { return &i.Name }},
-	{"info", "author", func(i *CharacterInfo) *string { return &i.Author }},
-	{"info", "mugenversion", func(i *CharacterInfo) *string { return &i.MugenVersion }},
-	{"info", "ikemenversion", func(i *CharacterInfo) *string { return &i.IkemenVersion }},
-	{"arcade", "intro.storyboard", func(i *CharacterInfo) *string { return &i.IntroStoryboard }},
-	{"arcade", "ending.storyboard", func(i *CharacterInfo) *string { return &i.EndingStoryboard }},
-	{"files", "sprite", func(i *CharacterInfo) *string { return &i.SpriteFile }},
-	{"files", "model", func(i *CharacterInfo) *string { return &i.Model }},
-	{"files", "anim", func(i *CharacterInfo) *string { return &i.AnimationFile }},
-	{"files", "sound", func(i *CharacterInfo) *string { return &i.SoundFile }},
-	{"files", "cmd", func(i *CharacterInfo) *string { return &i.CommandFile }},
-	{"files", "cns", func(i *CharacterInfo) *string { return &i.ConstantsFile }},
-	{"files", "stcommon", func(i *CharacterInfo) *string { return &i.StateCommonFile }},
+var scalarFields = append([]scalarField{
+	{"info", "name", quotedValue, func(i CharacterInfo) string { return i.Name }},
+	{"info", "displayname", quotedValue, func(i CharacterInfo) string { return i.DisplayName }},
+	{"info", "lifebarname", quotedValue, func(i CharacterInfo) string { return i.LifebarName }},
+	{"info", "author", quotedValue, func(i CharacterInfo) string { return i.Author }},
+	{"info", "mugenversion", plainValue, func(i CharacterInfo) string { return i.MugenVersion }},
+	{"info", "ikemenversion", plainValue, func(i CharacterInfo) string { return i.IkemenVersion }},
+	{"info", "pal.defaults", numberValue, palDefaultsText},
+	{"arcade", "intro.storyboard", plainValue, func(i CharacterInfo) string { return i.IntroStoryboard }},
+	{"arcade", "ending.storyboard", plainValue, func(i CharacterInfo) string { return i.EndingStoryboard }},
+	{"files", "sprite", plainValue, func(i CharacterInfo) string { return i.SpriteFile }},
+	{"files", "model", plainValue, func(i CharacterInfo) string { return i.Model }},
+	{"files", "anim", plainValue, func(i CharacterInfo) string { return i.AnimationFile }},
+	{"files", "sound", plainValue, func(i CharacterInfo) string { return i.SoundFile }},
+	{"files", "cmd", plainValue, func(i CharacterInfo) string { return i.CommandFile }},
+	{"files", "cns", plainValue, func(i CharacterInfo) string { return i.ConstantsFile }},
+	{"files", "stcommon", plainValue, func(i CharacterInfo) string { return i.StateCommonFile }},
+}, keymapFields()...)
+
+// keymapFields are the keys of [Palette Keymap].
+func keymapFields() []scalarField {
+	var fields []scalarField
+	for _, key := range PaletteKeys {
+		fields = append(fields, scalarField{"palette keymap", key, numberValue, func(i CharacterInfo) string {
+			palette, written := i.PalKeymap[key]
+			if !written {
+				return ""
+			}
+			return strconv.Itoa(palette)
+		}})
+	}
+	return fields
 }
+
+// palDefaultsText is the value of "pal.defaults", without a space: one would
+// end the list for Ikemen GO.
+func palDefaultsText(i CharacterInfo) string {
+	var numbers []string
+	for _, n := range i.PalDefaults {
+		numbers = append(numbers, strconv.Itoa(n))
+	}
+	return strings.Join(numbers, ",")
+}
+
+// scalarKeys are the "section.key" of scalarFields.
+var scalarKeys = func() map[string]bool {
+	keys := map[string]bool{}
+	for _, f := range scalarFields {
+		keys[f.section+"."+f.key] = true
+	}
+	return keys
+}()
 
 // patchValue replaces only the value of a "key = value ; comment" line body,
 // keeping the key, spacing, quoting style and trailing comment. A quoted
 // original stays quoted.
-func patchValue(body, value string) string {
+func patchValue(body, value string) string { return patchText(body, value, true) }
+
+// patchText is patchValue, with the quotes of the original kept or not.
+func patchText(body, value string, keepQuotes bool) string {
 	end := len(body)
 	comment := ""
 	if i := strings.IndexByte(body, ';'); i >= 0 {
@@ -189,7 +231,7 @@ func patchValue(body, value string) string {
 	trimmed := strings.TrimSpace(rest)
 	lead := rest[:len(rest)-len(strings.TrimLeft(rest, " \t"))]
 	trail := rest[len(strings.TrimRight(rest, " \t")):]
-	if len(trimmed) >= 2 && trimmed[0] == '"' && trimmed[len(trimmed)-1] == '"' {
+	if keepQuotes && len(trimmed) >= 2 && trimmed[0] == '"' && trimmed[len(trimmed)-1] == '"' {
 		value = `"` + value + `"`
 	}
 	return body[:eq+1] + lead + value + trail + comment
@@ -210,8 +252,8 @@ func patchValue(body, value string) string {
 //   - A field cleared to its zero value has its line removed, every line
 //     of the key if it repeats (nothing else).
 //   - A field newly set gets a new line placed right after the last key line
-//     of its section ([Info] or [Files]), in Serialize's field order. Name
-//     and Author are quoted as Serialize does; file paths are not. If the
+//     of its section, in Serialize's field order. The names and Author are
+//     quoted as Serialize does; file paths and numbers are not. If the
 //     section is absent it is appended at the end of the file, preceded by a
 //     blank line, with the header text Serialize writes. New lines use the
 //     file's dominant line ending (LF on a tie or an empty file).
@@ -237,7 +279,7 @@ func (d *Document) serializeEdited(w io.Writer, info CharacterInfo) error {
 	adds := map[string][]string{}
 
 	for _, f := range scalarFields {
-		oldV, newV := *f.get(&d.baseline), *f.get(&info)
+		oldV, newV := f.get(d.baseline), f.get(info)
 		if oldV == newV {
 			continue
 		}
@@ -250,10 +292,10 @@ func (d *Document) serializeEdited(w io.Writer, info CharacterInfo) error {
 			}
 		case present:
 			idx := idxs[0]
-			replace[idx] = patchValue(l.lines[idx].body, newV)
+			replace[idx] = patchText(l.lines[idx].body, newV, f.kind != numberValue)
 		case newV != "":
 			value := newV
-			if f.section == "info" && (f.key == "name" || f.key == "author") {
+			if f.kind == quotedValue {
 				value = fmt.Sprintf("%q", newV)
 			}
 			adds[f.section] = append(adds[f.section], f.key+" = "+value)
@@ -290,11 +332,11 @@ func (d *Document) serializeEdited(w io.Writer, info CharacterInfo) error {
 
 	alignMovelists(l, d.baseline.Movelists, info.Movelists, replace, remove, adds)
 
-	headers := map[string]string{"info": "[Info]", "files": "[Files]", "arcade": "[Arcade]"}
+	headers := map[string]string{"info": "[Info]", "files": "[Files]", "arcade": "[Arcade]", "palette keymap": "[Palette Keymap]"}
 	var out bytes.Buffer
 	insertAfter := map[int][]string{}
 	var tail []string
-	for _, sec := range []string{"info", "files", "arcade"} {
+	for _, sec := range []string{"info", "palette keymap", "files", "arcade"} {
 		if len(adds[sec]) == 0 {
 			continue
 		}

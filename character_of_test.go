@@ -20,9 +20,14 @@ func TestCharacterOf_CarriesEveryInfoFieldCharacterRepeats(t *testing.T) {
 		case reflect.Int:
 			f.SetInt(int64(i + 1))
 		case reflect.Slice:
-			if f.Type().Elem().Kind() == reflect.String {
+			switch f.Type().Elem().Kind() {
+			case reflect.String:
 				f.Set(reflect.ValueOf([]string{"a-" + iv.Type().Field(i).Name}))
+			case reflect.Int:
+				f.Set(reflect.ValueOf([]int{i + 1}))
 			}
+		case reflect.Map:
+			f.Set(reflect.ValueOf(map[string]int{"a": i + 1}))
 		}
 	}
 	c := characterOf(info)
@@ -39,7 +44,7 @@ func TestCharacterOf_CarriesEveryInfoFieldCharacterRepeats(t *testing.T) {
 			t.Errorf("Character.%s = %v, the .def says %v", name, got.Interface(), iv.Field(i).Interface())
 		}
 	}
-	if matched < 14 {
-		t.Errorf("only %d fields are shared, expected at least 14", matched)
+	if matched < 18 {
+		t.Errorf("only %d fields are shared, expected at least 18", matched)
 	}
 }

@@ -58,11 +58,17 @@ type CommandFile struct {
 // its own Time/BufferTime.
 type CommandDefaults struct {
 	// Time is the default input-recognition buffer window, in game ticks
-	// (.cmd "command.time").
+	// (.cmd "command.time"), read as Ikemen GO's Atoi: "0]" and "abc" are 0,
+	// "12f" is 12.
 	Time int `json:"time"`
+	// ZeroTime is set when the file gives a "command.time" that reads 0, a
+	// window in which only a command of one step completes; without it a Time
+	// of 0 means that the file gives none, and Ikemen GO's 15 applies.
+	ZeroTime bool `json:"zeroTime,omitempty"`
 	// BufferTime is the default duration a completed command stays
 	// recognized before being discarded, in game ticks (.cmd
-	// "command.buffer.time").
+	// "command.buffer.time"). 0 written and no value are the same: Ikemen GO
+	// makes both 1 (compiler.go:8701-8704, input.go:2733 @ 54d4148a).
 	BufferTime int `json:"bufferTime"`
 }
 
@@ -79,12 +85,21 @@ type Command struct {
 	// mirroring cns.Controller's own unevaluated Triggers/Parameters.
 	Input string `json:"input"`
 	// Time is this command's own input-recognition buffer window override
-	// (.cmd "command.time" scoped to this [Command] block); zero means "not
-	// set", in which case CommandFile.Defaults.Time applies instead.
+	// (.cmd "time"), read as Ikemen GO's Atoi: "0]" and "abc" are 0, "12f" is
+	// 12. Zero means "not set", in which case CommandFile.Defaults.Time applies
+	// instead, unless ZeroTime says that the file writes it.
 	Time int `json:"time"`
+	// ZeroTime is set when the file gives a "time" that reads 0: a window of
+	// its own, in which only a command of one step completes (compiler.go:8738,
+	// input.go:2698 @ 54d4148a). It says nothing when Time is not 0.
+	ZeroTime bool `json:"zeroTime,omitempty"`
 	// BufferTime is this command's own recognized-command duration override
-	// (.cmd "command.buffer.time" scoped to this [Command] block); zero
-	// means "not set", in which case CommandFile.Defaults.BufferTime applies
-	// instead.
+	// (.cmd "buffer.time"), read as Time is; zero means "not set", in which
+	// case CommandFile.Defaults.BufferTime applies instead, unless
+	// ZeroBufferTime says that the file writes it.
 	BufferTime int `json:"bufferTime"`
+	// ZeroBufferTime is set when the file gives a "buffer.time" that reads 0:
+	// Ikemen GO makes it 1, whatever the defaults say (compiler.go:8744-8747).
+	// It says nothing when BufferTime is not 0.
+	ZeroBufferTime bool `json:"zeroBufferTime,omitempty"`
 }

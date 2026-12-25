@@ -47,6 +47,7 @@ func fuzzSeeds() [][]byte {
 var fuzzSeedFiles = []string{}
 
 var fuzzSmallSeeds = [][]byte{
+	[]byte("[Defaults] x]\ncommand.time = 0]\n[Command]\nname = \"a\"\ncommand = y, x\ntime = 0\nbuffer.time = ,5\n[Command\n"),
 	[]byte("[Remap]\nx = x\n[Defaults]\ncommand.time = 15\n[Command]\nname = \"a\"\ncommand = ~D, F, a\ntime = 20\n[Statedef -1]\n[State -1, x]\ntype = VarSet\ntrigger1 = command = \"a\"\n"),
 }
 

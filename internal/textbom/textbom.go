@@ -6,9 +6,9 @@
 package textbom
 
 import (
-	"bufio"
 	"bytes"
 	"io"
+	"strings"
 )
 
 // Mark is the UTF-8 byte order mark.
@@ -57,11 +57,26 @@ func (m *markWriter) Write(p []byte) (int, error) {
 	return m.w.Write(p)
 }
 
-// Lines returns a scanner over the lines of text with no limit on a line's
-// length: Ikemen GO splits the whole text on newlines (SplitAndTrim,
-// src/common.go:799), so a line of any length is read.
-func Lines(text []byte) *bufio.Scanner {
-	scanner := bufio.NewScanner(bytes.NewReader(text))
-	scanner.Buffer(nil, len(text)+2) // never smaller than the text, so never too short for a line
-	return scanner
+// LineReader gives the lines of a text one by one, as bufio.Scanner does, of any
+// length: each ends at a "\n", and one "\r" before it is dropped. The lines share
+// the text, where a Scanner allocates each one.
+type LineReader struct {
+	rest, line string
 }
+
+// Lines returns the lines of text.
+func Lines(text []byte) *LineReader { return &LineReader{rest: string(text)} }
+
+// Scan goes to the next line and reports whether there is one.
+func (l *LineReader) Scan() bool {
+	if l.rest == "" {
+		return false
+	}
+	line, rest, _ := strings.Cut(l.rest, "\n")
+	l.line = strings.TrimSuffix(line, "\r")
+	l.rest = rest
+	return true
+}
+
+// Text is the line Scan went to.
+func (l *LineReader) Text() string { return l.line }

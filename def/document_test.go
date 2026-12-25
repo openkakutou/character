@@ -87,13 +87,18 @@ func TestParseDocument_EmptyInput_SerializeReproducesEmptySource(t *testing.T) {
 	}
 }
 
-func TestParseDocument_MalformedSource_ReturnsError(t *testing.T) {
-	src := `[Info
-name = "Kung Fu Man"
-`
-	_, err := ParseDocument(strings.NewReader(src))
-	if err == nil {
-		t.Fatal("expected an error for malformed source, got nil")
+func TestParseDocument_BrokenSectionHeader_IsWrittenBackAsItWas(t *testing.T) {
+	src := "[Info\nname = \"Kung Fu Man\"\n"
+	doc, err := ParseDocument(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := doc.Serialize(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Info.Name != "" || buf.String() != src {
+		t.Errorf("name %q, text %q; want no name and the source", doc.Info.Name, buf.String())
 	}
 }
 

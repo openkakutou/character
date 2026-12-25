@@ -234,20 +234,6 @@ Author = "TightRiam"
 	}
 }
 
-func TestParse_MalformedSectionHeader_ReturnsErrorNamingTheLine(t *testing.T) {
-	src := `[Info
-name = "Kung Fu Man"
-`
-
-	_, err := Parse(strings.NewReader(src))
-	if err == nil {
-		t.Fatal("expected an error for the malformed section header, got nil")
-	}
-	if !strings.Contains(err.Error(), "line 1") {
-		t.Errorf("expected error to identify line 1, got: %v", err)
-	}
-}
-
 func TestParse_UnrecognizedKeyInKnownSection_IsIgnoredWithoutError(t *testing.T) {
 	src := `[Info]
 name = "Kung Fu Man"

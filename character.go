@@ -26,6 +26,13 @@ type Character struct {
 	// Author is the character's author/creator, from the .def [Info]
 	// section's "author" key. Empty when the source .def doesn't set it.
 	Author string `json:"author"`
+	// DisplayName, LifebarName, PalDefaults and PalKeymap are the names the
+	// select screen and the lifebar show and the palettes the player starts
+	// with, as the .def writes them (see def.CharacterInfo).
+	DisplayName string         `json:"displayName,omitempty"`
+	LifebarName string         `json:"lifebarName,omitempty"`
+	PalDefaults []int          `json:"palDefaults"`
+	PalKeymap   map[string]int `json:"palKeymap"`
 	// MugenVersion and IkemenVersion are the .def [Info] versions as written
 	// ("" when absent).
 	MugenVersion  string `json:"mugenVersion,omitempty"`
@@ -125,6 +132,10 @@ func characterOf(info def.CharacterInfo) *Character {
 	return &Character{
 		Name:             info.Name,
 		Author:           info.Author,
+		DisplayName:      info.DisplayName,
+		LifebarName:      info.LifebarName,
+		PalDefaults:      info.PalDefaults,
+		PalKeymap:        info.PalKeymap,
 		MugenVersion:     info.MugenVersion,
 		IkemenVersion:    info.IkemenVersion,
 		LocalCoordWidth:  info.LocalCoordWidth,

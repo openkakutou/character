@@ -98,15 +98,42 @@ func TestSerializeDef_EmptyOriginal_SerializesFreshForNewCharacter(t *testing.T)
 	}
 }
 
-func TestSerializeDef_MalformedOriginal_ReturnsDescriptiveError(t *testing.T) {
-	malformed := []byte("[Info\nname = Test\n")
+func TestSerializeDef_OriginalWithABrokenHeader_KeepsItAndWritesTheEdit(t *testing.T) {
+	original := "[Info\nname = Test\n"
 
-	_, err := SerializeDef(malformed, def.CharacterInfo{Name: "Test"})
-	if err == nil {
-		t.Fatalf("expected an error for a malformed original .def, got nil")
+	same, err := SerializeDef([]byte(original), def.CharacterInfo{})
+	if err != nil || string(same) != original {
+		t.Fatalf("unchanged: %q, %v; want the original", same, err)
 	}
-	if !strings.Contains(err.Error(), "def:") {
-		t.Fatalf("expected error to mention the def package's own diagnostic, got: %v", err)
+	edited, err := SerializeDef([]byte(original), def.CharacterInfo{Name: "New"})
+	if err != nil || string(edited) != original+"\n[Info]\nname = \"New\"\n" {
+		t.Fatalf("edited: %q, %v", edited, err)
+	}
+}
+
+// An empty list or map is what a JSON round trip makes of an absent one.
+func TestSerializeDef_NamesAndPalettes_SurviveJSON(t *testing.T) {
+	original := []byte("[Info]\nname = \"A\"\ndisplayname = \"B\"\npal.defaults = 1, 2x ; p\n[Palette Keymap]\na = 0]\n[Files]\n")
+	doc, err := def.ParseDocument(bytes.NewReader(original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := jsonCopy(doc.Info)
+	saved, err := SerializeDef(original, info)
+	if err != nil || !bytes.Equal(saved, original) {
+		t.Fatalf("unchanged: %q, %v; want the original", saved, err)
+	}
+	info.DisplayName = ""
+	info.PalDefaults = []int{}
+	info.PalKeymap = map[string]int{}
+	saved, err = SerializeDef(original, info)
+	if err != nil || string(saved) != "[Info]\nname = \"A\"\n[Palette Keymap]\n[Files]\n" {
+		t.Fatalf("cleared: %q, %v", saved, err)
+	}
+	info.PalKeymap = map[string]int{"start": 1}
+	_, err = SerializeDef(original, info)
+	if err == nil || !strings.Contains(err.Error(), "palKeymap") {
+		t.Fatalf("a key that is no button: err = %v; want one that names palKeymap", err)
 	}
 }
 

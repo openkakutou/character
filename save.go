@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/openkakutou/character/air"
@@ -220,7 +221,7 @@ func normalizeStateDefsForJSON(states []cns.StateDef) []cns.StateDef {
 // SerializeDef — see that function's doc comment and
 // .vibe/decisions/033-format-preserving-edits-per-format-alignment.md.
 func SerializeCmd(original []byte, file cmd.CommandFile) ([]byte, error) {
-	edited := normalizeCommandFileForJSON(file)
+	edited := withoutStaleZeros(normalizeCommandFileForJSON(file))
 
 	if len(original) > 0 {
 		doc, err := cmd.ParseDocument(bytes.NewReader(original))
@@ -275,6 +276,26 @@ func normalizeCommandFileForJSON(file cmd.CommandFile) cmd.CommandFile {
 		file.Commands = []cmd.Command{}
 	}
 	file.States = normalizeStateDefsForJSON(file.States)
+	return file
+}
+
+// withoutStaleZeros is file with the ZeroTime and ZeroBufferTime of a time that
+// is not 0 cleared: they say nothing there (see cmd.Command), and an editor that
+// types a time over a written 0 may leave them. The caller's file is not changed.
+func withoutStaleZeros(file cmd.CommandFile) cmd.CommandFile {
+	if file.Defaults.Time != 0 {
+		file.Defaults.ZeroTime = false
+	}
+	file.Commands = slices.Clone(file.Commands)
+	for i := range file.Commands {
+		c := &file.Commands[i]
+		if c.Time != 0 {
+			c.ZeroTime = false
+		}
+		if c.BufferTime != 0 {
+			c.ZeroBufferTime = false
+		}
+	}
 	return file
 }
 
@@ -363,6 +384,12 @@ func normalizeCharacterInfoForJSON(info *def.CharacterInfo) {
 	}
 	if info.Palettes == nil {
 		info.Palettes = []string{}
+	}
+	if info.PalDefaults == nil {
+		info.PalDefaults = []int{}
+	}
+	if info.PalKeymap == nil {
+		info.PalKeymap = map[string]int{}
 	}
 }
 

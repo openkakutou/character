@@ -166,6 +166,46 @@ func baseMeasureKinds() []measureKind {
 					}
 					return false
 				}},
+				{"display name", 1, 1, func(m any) bool {
+					info := m.(*def.CharacterInfo)
+					if info.DisplayName == "" {
+						return false
+					}
+					info.DisplayName += "x"
+					return true
+				}},
+				{"default palettes", 1, 1, func(m any) bool {
+					info := m.(*def.CharacterInfo)
+					if len(info.PalDefaults) == 0 {
+						return false
+					}
+					info.PalDefaults = append(info.PalDefaults, 12)
+					return true
+				}},
+				{"default palettes removed", 1, 0, func(m any) bool {
+					info := m.(*def.CharacterInfo)
+					if len(info.PalDefaults) == 0 {
+						return false
+					}
+					info.PalDefaults = nil
+					return true
+				}},
+				{"keymap changed", 1, 1, func(m any) bool {
+					info := m.(*def.CharacterInfo)
+					if info.PalKeymap["a"] == 0 {
+						return false
+					}
+					info.PalKeymap["a"]++
+					return true
+				}},
+				{"keymap key removed", 1, 0, func(m any) bool {
+					info := m.(*def.CharacterInfo)
+					if info.PalKeymap["b"] == 0 {
+						return false
+					}
+					delete(info.PalKeymap, "b")
+					return true
+				}},
 				{"move list changed", 1, 1, func(m any) bool {
 					info := m.(*def.CharacterInfo)
 					if len(info.Movelists) == 0 {
@@ -360,6 +400,26 @@ func baseMeasureKinds() []measureKind {
 				{"command time", 1, 1, func(m any) bool {
 					return editCommand(m, func(c *cmd.Command) { c.Time++ })
 				}},
+				{"command time over a written zero", 1, 1, func(m any) bool {
+					file := m.(*cmd.CommandFile)
+					for i := range file.Commands {
+						if file.Commands[i].ZeroTime {
+							file.Commands[i].Time = 7
+							return true
+						}
+					}
+					return false
+				}},
+				{"written zero taken out", 1, 0, func(m any) bool {
+					file := m.(*cmd.CommandFile)
+					for i := range file.Commands {
+						if file.Commands[i].ZeroTime {
+							file.Commands[i].ZeroTime = false
+							return true
+						}
+					}
+					return false
+				}},
 				{"command input", 1, 1, func(m any) bool {
 					return editCommand(m, func(c *cmd.Command) { c.Input += ", z" })
 				}},
@@ -419,7 +479,7 @@ func baseMeasureKinds() []measureKind {
 					return nil, nil, false
 				}
 				a := normalizeCommandFileForJSON(doc.File)
-				w := normalizeCommandFileForJSON(*asked.(*cmd.CommandFile))
+				w := withoutStaleZeros(normalizeCommandFileForJSON(*asked.(*cmd.CommandFile)))
 				if lossy {
 					a, w = jsonCopy(a), jsonCopy(w)
 				}
