@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The 3D character format has an optional `cartoon` property (docs/3d-character-extension.md): flat tones and an outline of a given width. Version 1 readers that do not know it are not affected.
+
 ## [0.43.0] - 2026-12-25
 
 ### Added

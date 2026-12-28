@@ -157,6 +157,11 @@ object in the root `extensions`:
 | `scale` | number, finite, > 0 | Character-space units per glTF unit. Character space is the one of `.air` offsets and `Clsn` boxes (before the `.def` `[Size]` scaling, which applies to a 3D model as it does to sprites). With a model authored in metres, `scale` 96 makes a 1.75 m model about 168 units tall. |
 | `groundOrigin` | array of 3 finite numbers `[x, y, z]` | The point of the model, in glTF units, placed at the character's position on the stage floor: its `x` and `z` define the character's vertical axis, its `y` the floor height. |
 | `rootBone` | string | Name of the glTF node that is the root of the skeleton. |
+| `cartoon` | object, optional | Asks for a drawn look: the model is lit in three flat tones, and a dark line runs around it. Without it the light is smooth and there is no line. |
+| `cartoon.outline` | number, finite, ≥ 0 | The width of that line, in glTF units. 0, or no value, draws the flat tones without a line. |
+
+`cartoon` was added after the first models of version 1. A reader that does not
+know it draws the model with its usual light, so `version` stays 1.
 
 Space conventions (glTF is right-handed and Y-up):
 
