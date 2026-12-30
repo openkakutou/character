@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-30
+
 ### Added
 - The 3D character format has an optional `cartoon` property (docs/3d-character-extension.md): flat tones and an outline of a given width. Version 1 readers that do not know it are not affected.
+
+### Fixed
+- `air.Interpolate` computes in single precision, as Ikemen GO: a blend cut to a whole number was one step off on some ticks.
 
 ## [0.43.0] - 2026-12-25
 
@@ -484,7 +489,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `.sff` v1 sprites can now have their actual decoded pixel data resolved through the same public API as their palette, so a caller can get a sprite's real image, not just its dimensions; validated against real, unmodified MUGEN/Ikemen character files rather than only hand-built test data, which surfaced and fixed two long-standing decoding inaccuracies for real files — a sprite whose stored "linked sprite" reference points at itself or a later sprite now correctly falls back to its own image instead of misreading unrelated data, and a sprite's own color palette is now located correctly for every real file layout, not just the common case; a sprite with a corrupted or nonsensical declared size now falls back to a blank placeholder image instead of risking a crash
 - A character (name, animations, sprites, combat logic) can now be loaded directly in a web browser, no local Go installation required: tagging a new release automatically publishes a downloadable WebAssembly build of the library alongside the small glue file it needs to run
 
-[Unreleased]: https://github.com/openkakutou/character/compare/v0.43.0...HEAD
+[Unreleased]: https://github.com/openkakutou/character/compare/v0.44.0...HEAD
+[0.44.0]: https://github.com/openkakutou/character/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/openkakutou/character/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/openkakutou/character/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/openkakutou/character/compare/v0.40.0...v0.41.0

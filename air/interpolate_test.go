@@ -164,3 +164,10 @@ func TestFrameAlphas_ReadsTheBlendFieldAsIkemenGODoes(t *testing.T) {
 		}
 	}
 }
+
+func TestInterpolate_AnAlphaIsWhatSinglePrecisionGives(t *testing.T) {
+	a := Animation{InterpolateBlend: []int{1}, Frames: []Frame{{Time: 5, Blend: "AS25D230"}, {Time: 5, Blend: "AS0D255"}}}
+	if got := Interpolate(a, 0, 3).SrcAlpha; int(got) != 9 {
+		t.Errorf("source alpha = %v, want just under 10", got)
+	}
+}

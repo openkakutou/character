@@ -26,7 +26,8 @@ type Interpolation struct {
 // ticks of that element (0 at its first tick). From element d to the next one n (d+1, or LoopStart after the last
 // element), a property that has n in its list moves from d's value to n's by ticks divided by the time of d; nothing moves for
 // an element whose time is not above 0 (a held element, which lasts for ever, or one of no time, which the engine
-// does not show) or at tick 0. An element out of range gives the zero Interpolation with no blend.
+// does not show) or at tick 0. The sums are made in single precision, as Ikemen GO makes them: a host cuts an alpha to
+// a whole number, and 9.999999 is not 10. An element out of range gives the zero Interpolation with no blend.
 func Interpolate(a Animation, element, ticks int) Interpolation {
 	out := Interpolation{SrcAlpha: 255}
 	if element < 0 || element >= len(a.Frames) {
@@ -44,28 +45,33 @@ func Interpolate(a Animation, element, ticks int) Interpolation {
 	if next < 0 || next >= len(a.Frames) || cur.Time <= 0 {
 		return out
 	}
-	progress := float64(ticks) / float64(cur.Time)
+	progress := float32(ticks) / float32(cur.Time)
 	if progress <= 0 {
 		return out
 	}
 	nx := a.Frames[next]
 	if contains(a.InterpolateOffset, next) {
-		out.OffsetX = float64(nx.offsetX()-cur.offsetX()) * progress
-		out.OffsetY = float64(nx.offsetY()-cur.offsetY()) * progress
+		out.OffsetX = float64(float32(nx.offsetX()-cur.offsetX()) * progress)
+		out.OffsetY = float64(float32(nx.offsetY()-cur.offsetY()) * progress)
 	}
 	if contains(a.InterpolateScale, next) {
-		out.ScaleX = (nx.scaleX() - cur.scaleX()) * progress
-		out.ScaleY = (nx.scaleY() - cur.scaleY()) * progress
+		out.ScaleX = towards(cur.scaleX(), nx.scaleX(), progress)
+		out.ScaleY = towards(cur.scaleY(), nx.scaleY(), progress)
 	}
 	if contains(a.InterpolateAngle, next) {
-		out.Angle = (nx.angle() - cur.angle()) * progress
+		out.Angle = towards(cur.angle(), nx.angle(), progress)
 	}
 	if blended && contains(a.InterpolateBlend, next) {
 		nsrc, ndst, _ := nx.Alphas()
-		out.SrcAlpha += (float64(nsrc) - out.SrcAlpha) * progress
-		out.DstAlpha += (float64(ndst) - out.DstAlpha) * progress
+		out.SrcAlpha = float64(float32(src) + float32(nsrc-src)*progress)
+		out.DstAlpha = float64(float32(dst) + float32(ndst-dst)*progress)
 	}
 	return out
+}
+
+// towards is the part of the way from one value to another that progress makes.
+func towards(from, to float64, progress float32) float64 {
+	return float64((float32(to) - float32(from)) * progress)
 }
 
 func contains(list []int, value int) bool {
